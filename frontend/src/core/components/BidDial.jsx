@@ -23,7 +23,8 @@ export const BidDial = ({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
 
-  const isClosed = auctionStatus === 'CLOSED';
+  const isCancelled = auctionStatus === 'CANCELLED';
+  const isClosed = auctionStatus === 'CLOSED' || isCancelled;
   const isScheduled = auctionStatus === 'SCHEDULED';
   const isLive = auctionStatus === 'IN_PROGRESS';
 
@@ -32,8 +33,8 @@ export const BidDial = ({
   const progressRatio = isClosed
     ? 0 // Full depletion when completed
     : isScheduled
-    ? 1 // Full circle waiting to start
-    : Math.max(0, Math.min(1, remainingSeconds / duration));
+      ? 1 // Full circle waiting to start
+      : Math.max(0, Math.min(1, remainingSeconds / duration));
 
   const strokeDashoffset = circumference * (1 - progressRatio);
 
@@ -73,19 +74,21 @@ export const BidDial = ({
   const dialDeep = theme.maroon.deep;
 
   // Derive dynamic label and badge text
-  const badgeLabel = isClosed
-    ? 'AUCTION CONCLUDED'
-    : isScheduled
-    ? 'FROZEN · SCHEDULED'
-    : statusText || 'LIVE REVERSE AUCTION';
+  const badgeLabel = isCancelled
+    ? 'AUCTION CANCELLED'
+    : isClosed
+      ? 'AUCTION CONCLUDED'
+      : isScheduled
+        ? 'FROZEN · SCHEDULED'
+        : statusText || 'LIVE REVERSE AUCTION';
 
   const dotColor = isClosed
     ? theme.semantic.success
     : isScheduled
-    ? '#F59E0B'
-    : remainingSeconds <= 30
-    ? theme.semantic.error
-    : '#10B981';
+      ? '#F59E0B'
+      : remainingSeconds <= 30
+        ? theme.semantic.error
+        : '#10B981';
 
   return (
     <View style={[styles.container, { width: size, height: size }]}>
@@ -159,13 +162,13 @@ export const BidDial = ({
               backgroundColor: isClosed
                 ? 'rgba(16, 185, 129, 0.12)'
                 : isScheduled
-                ? 'rgba(245, 158, 11, 0.12)'
-                : theme.maroon.primary + '18',
+                  ? 'rgba(245, 158, 11, 0.12)'
+                  : theme.maroon.primary + '18',
               borderColor: isClosed
                 ? 'rgba(16, 185, 129, 0.35)'
                 : isScheduled
-                ? 'rgba(245, 158, 11, 0.35)'
-                : theme.maroon.primary + '30',
+                  ? 'rgba(245, 158, 11, 0.35)'
+                  : theme.maroon.primary + '30',
             },
           ]}
         >
@@ -197,7 +200,7 @@ export const BidDial = ({
           {displayBidPct.toFixed(1)}%
         </Text>
         <Text style={[typography.caption, { color: theme.text.secondary, textTransform: 'uppercase', letterSpacing: 0.5, fontSize: 9.5 }]}>
-          {isClosed ? 'Winning Bid Discount' : isScheduled ? 'Statutory Floor Discount' : 'Current Lowest Discount'}
+          {isCancelled ? 'No Bids Placed' : isClosed ? 'Winning Bid Discount' : isScheduled ? 'Statutory Floor Discount' : 'Current Lowest Discount'}
         </Text>
 
         <View style={styles.payoutContainer}>
@@ -205,7 +208,7 @@ export const BidDial = ({
             ₹{prizeMoney.toLocaleString('en-IN')}
           </Text>
           <Text style={[typography.caption, { color: theme.text.muted, fontSize: 10 }]}>
-            {isClosed ? 'Awarded Prize Money' : 'Prize Money Payout'}
+            {isCancelled ? 'No Prize Awarded' : isClosed ? 'Awarded Prize Money' : 'Prize Money Payout'}
           </Text>
         </View>
 
@@ -217,10 +220,10 @@ export const BidDial = ({
               backgroundColor: isClosed
                 ? 'rgba(16, 185, 129, 0.14)'
                 : isScheduled
-                ? 'rgba(245, 158, 11, 0.15)'
-                : remainingSeconds <= 30
-                ? theme.semantic.errorBg
-                : theme.surface.cardSubtle,
+                  ? 'rgba(245, 158, 11, 0.15)'
+                  : remainingSeconds <= 30
+                    ? theme.semantic.errorBg
+                    : theme.surface.cardSubtle,
             },
           ]}
         >
@@ -231,24 +234,26 @@ export const BidDial = ({
                 color: isClosed
                   ? theme.semantic.success
                   : isScheduled
-                  ? '#D97706'
-                  : remainingSeconds <= 30
-                  ? theme.semantic.error
-                  : theme.text.primary,
+                    ? '#D97706'
+                    : remainingSeconds <= 30
+                      ? theme.semantic.error
+                      : theme.text.primary,
                 fontWeight: '700',
                 fontSize: 11.5,
               },
             ]}
           >
-            {isClosed
-              ? `✓ Finalized ${closedAtText ? `· ${closedAtText}` : ''}`
-              : isScheduled
-              ? (remainingSeconds > 0
-                  ? `❄️ FROZEN · Starts in ${timerStr}`
-                  : `❄️ FROZEN · ${scheduledAtText ? `Scheduled for ${scheduledAtText}` : 'Awaiting Admin Start'}`)
-              : remainingSeconds > 0
-              ? `⏱ ${timerStr} left`
-              : '⏱ Concluding session...'}
+            {isCancelled
+              ? `⛔ Cancelled ${closedAtText ? `· ${closedAtText}` : ''}`
+              : isClosed
+                ? `✓ Finalized ${closedAtText ? `· ${closedAtText}` : ''}`
+                : isScheduled
+                  ? (remainingSeconds > 0
+                    ? `❄️ FROZEN · Starts in ${timerStr}`
+                    : `❄️ FROZEN · ${scheduledAtText ? `Scheduled for ${scheduledAtText}` : 'Awaiting Admin Start'}`)
+                  : remainingSeconds > 0
+                    ? `⏱ ${timerStr} left`
+                    : '⏱ Ending…'}
           </Text>
         </View>
       </View>

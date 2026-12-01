@@ -93,7 +93,7 @@ export async function checkMemberEligibility(client, auctionId, userId) {
   }
 
   if (subscription.subscriber_status === 'PS' || subscription.subscriber_status === 'SB') {
-    throw new ApiError(400, 'Already prized or successful bidders cannot participate in subsequent auctions');
+    throw new ApiError(400, 'You already won an earlier month, so you can watch the live auction but cannot bid or apply for a bidding ticket');
   }
 
   // 3. Strict Check: Verify zero OVERDUE or unpaid installments due on or before today

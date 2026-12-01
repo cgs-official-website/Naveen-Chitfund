@@ -58,6 +58,11 @@ export async function checkAndCloseExpiredAuctions(io = null) {
   isClosingProcessing = true;
 
   try {
+    // Safety net: a LIVE auction with no started_at can never expire -> stamp it now
+    await query(
+      `UPDATE chit_auctions SET started_at = now() WHERE status = 'LIVE' AND started_at IS NULL`
+    );
+
     const expiredRes = await query(
       `SELECT id, chit_group_id, month_number, started_at, duration_seconds
        FROM chit_auctions

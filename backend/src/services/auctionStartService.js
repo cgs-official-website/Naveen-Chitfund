@@ -14,7 +14,7 @@ export async function startAuctionSession({ auctionId, actorId = null, actorType
   // 1. Atomically move status from SCHEDULED to LIVE
   const { rows } = await query(
     `UPDATE chit_auctions
-     SET status = 'LIVE', started_at = COALESCE(started_at, now())
+     SET status = 'LIVE', started_at = now()
      WHERE id = $1 AND status = 'SCHEDULED'
      RETURNING *`,
     [auctionId]
@@ -23,6 +23,14 @@ export async function startAuctionSession({ auctionId, actorId = null, actorType
   if (!rows.length) {
     const checkRes = await query('SELECT * FROM chit_auctions WHERE id = $1', [auctionId]);
     if (checkRes.rows.length && checkRes.rows[0].status === 'LIVE') {
+      // Heal rows that were created LIVE without a started_at stamp (timer would never run/close)
+      if (!checkRes.rows[0].started_at) {
+        const healed = await query(
+          `UPDATE chit_auctions SET started_at = now() WHERE id = $1 AND started_at IS NULL RETURNING *`,
+          [auctionId]
+        );
+        if (healed.rows.length) return healed.rows[0];
+      }
       return checkRes.rows[0];
     }
     throw new ApiError(400, 'Auction not found or not in SCHEDULED state');
@@ -38,7 +46,7 @@ export async function startAuctionSession({ auctionId, actorId = null, actorType
   const group = groupRes.rows[0] || {};
   const minCommission = Number(group.foreman_commission_pct || 5);
   const durationSeconds = Number(auction.duration_seconds || 300);
-  const startedAtMs = Date.now();
+  const startedAtMs = new Date(auction.started_at).getTime() || Date.now();
 
   // 3. Initialize Redis live auction state with fixed duration
   const initialLiveState = createLiveAuctionState({

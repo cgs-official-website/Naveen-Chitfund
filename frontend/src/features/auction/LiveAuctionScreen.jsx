@@ -6,6 +6,8 @@ import {
   ScrollView,
   Dimensions,
   TouchableOpacity,
+  Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { useBreakpoint } from '../../core/responsive/useBreakpoint';
@@ -61,6 +63,7 @@ export const LiveAuctionScreen = () => {
     userAuctionHistory,
     userAuctionHistoryLoading,
     fetchUserAuctionHistory,
+    fetchAuctionBidsDetail,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState('live'); // 'live' | 'history'
@@ -72,15 +75,36 @@ export const LiveAuctionScreen = () => {
   const [selectedBidPct, setSelectedBidPct] = useState(
     currentAuction
       ? Math.max(
-          Number(currentAuction.foreman_commission_pct || 5.0),
-          (currentAuction.current_lowest_bid_pct || 0) > 0
-            ? Number((currentAuction.current_lowest_bid_pct + 0.5).toFixed(1))
-            : Number(currentAuction.foreman_commission_pct || 5.0)
-        )
+        Number(currentAuction.foreman_commission_pct || 5.0),
+        (currentAuction.current_lowest_bid_pct || 0) > 0
+          ? Number((currentAuction.current_lowest_bid_pct + 0.5).toFixed(1))
+          : Number(currentAuction.foreman_commission_pct || 5.0)
+      )
       : 5.0
   );
   const [bidSuccessMessage, setBidSuccessMessage] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [historyDetail, setHistoryDetail] = useState(null); // { item, loading, auction, bids, error }
+
+  // Past-month winners (SB / PS) may WATCH the live auction but can never bid or apply for a ticket.
+  const isSpectatorOnly = Boolean(
+    currentAuction &&
+    activeChits?.some(
+      (c) =>
+        c.chit_group_id === currentAuction.chit_group_id &&
+        (c.subscriber_status === 'SB' || c.subscriber_status === 'PS')
+    )
+  );
+
+  const openHistoryDetail = async (item) => {
+    setHistoryDetail({ item, loading: true, auction: null, bids: [], error: null });
+    const res = await fetchAuctionBidsDetail(item.auction_id);
+    if (res.success) {
+      setHistoryDetail({ item, loading: false, auction: res.data.auction, bids: res.data.bids, error: null });
+    } else {
+      setHistoryDetail({ item, loading: false, auction: null, bids: [], error: res.error });
+    }
+  };
 
   const formatTimeOnly = (isoString) => {
     if (!isoString) return '';
@@ -109,27 +133,23 @@ export const LiveAuctionScreen = () => {
   useEffect(() => {
     if (currentAuction) {
       if (currentAuction.status === 'IN_PROGRESS') {
-        const startedMs = currentAuction.started_at ? new Date(currentAuction.started_at).getTime() : null;
-        const duration = currentAuction.duration_seconds || 300;
-        if (startedMs && !isNaN(startedMs)) {
-          const elapsed = Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
-          const calculated = Math.max(0, duration - elapsed);
-          setRemainingSeconds(calculated > 0 ? calculated : (currentAuction.remaining_seconds || duration));
-        } else {
-          setRemainingSeconds(currentAuction.remaining_seconds || duration);
-        }
+        // Server-calculated remaining time (from the DB start stamp). 0 = window over, never restart.
+        setRemainingSeconds(Math.max(0, Number(currentAuction.remaining_seconds || 0)));
       } else if (currentAuction.status === 'SCHEDULED' && currentAuction.scheduled_at) {
         const schedMs = new Date(currentAuction.scheduled_at).getTime();
         const untilStart = Math.max(0, Math.floor((schedMs - Date.now()) / 1000));
         setRemainingSeconds(untilStart);
-      } else if (currentAuction.status === 'CLOSED') {
+      } else if (currentAuction.status === 'CLOSED' || currentAuction.status === 'CANCELLED') {
         setRemainingSeconds(0);
       }
 
       if (currentAuction.current_lowest_bid_pct !== undefined) {
-        setSelectedBidPct(
-          Math.min(40, Number((currentAuction.current_lowest_bid_pct + 0.5).toFixed(1)))
-        );
+        const floorPct = Number(currentAuction.foreman_commission_pct || 5.0);
+        const nextPct =
+          currentAuction.current_lowest_bid_pct > 0
+            ? Number((currentAuction.current_lowest_bid_pct + 0.5).toFixed(1))
+            : floorPct;
+        setSelectedBidPct(Math.min(40, Math.max(floorPct, nextPct)));
       }
     }
   }, [currentAuction?.id, currentAuction?.status, currentAuction?.started_at, currentAuction?.remaining_seconds]);
@@ -167,8 +187,9 @@ export const LiveAuctionScreen = () => {
     };
     const handleCloseEvent = (data) => {
       if (data && (data.auctionId === currentAuction.id || !data.auctionId)) {
-        closeCurrentAuction(data);
+        closeCurrentAuction(data); // also handles { cancelled: true } (no bids)
         setRemainingSeconds(0);
+        fetchUserAuctionHistory();
       }
     };
 
@@ -184,6 +205,7 @@ export const LiveAuctionScreen = () => {
 
     const handleTicketApproved = (data) => {
       const currentUserId = useAppStore.getState().user?.id;
+      fetchMyAuctionTicket(currentAuction.id);
       if (data && (!data.userId || data.userId === currentUserId) && (data.auctionId === currentAuction?.id || !data.auctionId)) {
         useAppStore.setState((state) => ({
           activeTicket: {
@@ -252,6 +274,18 @@ export const LiveAuctionScreen = () => {
     }
   }, [currentAuction?.current_lowest_bid_pct, currentAuction?.foreman_commission_pct]);
 
+  // While the ticket is not yet ACTIVE, keep checking the server so an approval from the web
+  // unlocks bidding immediately (does not depend on the socket event arriving).
+  useEffect(() => {
+    if (!currentAuction?.id) return;
+    if (currentAuction.status === 'CLOSED' || currentAuction.status === 'CANCELLED') return;
+    if (isSpectatorOnly || activeTicket?.status === 'ACTIVE') return;
+    const poll = setInterval(() => {
+      fetchMyAuctionTicket(currentAuction.id);
+    }, 3000);
+    return () => clearInterval(poll);
+  }, [currentAuction?.id, currentAuction?.status, activeTicket?.status, isSpectatorOnly, fetchMyAuctionTicket]);
+
   // Dynamic 1-second interval countdown
   useEffect(() => {
     if (!currentAuction) return;
@@ -260,7 +294,7 @@ export const LiveAuctionScreen = () => {
       if (currentAuction.status === 'IN_PROGRESS') {
         setRemainingSeconds((prev) => {
           if (prev <= 1) {
-            // Re-fetch auction state when timer reaches zero
+            // Timer finished: ask the server for the final result (closed / cancelled). No restart.
             fetchAuctionState(currentAuction.id);
             return 0;
           }
@@ -276,7 +310,18 @@ export const LiveAuctionScreen = () => {
       }
     }, 1000);
 
-    return () => clearInterval(interval);
+    // While the window is over but the server has not finalised yet, poll for the result
+    const finalizer = setInterval(() => {
+      const st = useAppStore.getState().currentAuction;
+      if (st && st.id === currentAuction.id && st.status === 'IN_PROGRESS' && st.remaining_seconds <= 0) {
+        fetchAuctionState(st.id);
+      }
+    }, 4000);
+
+    return () => {
+      clearInterval(interval);
+      clearInterval(finalizer);
+    };
   }, [currentAuction?.id, currentAuction?.status, currentAuction?.scheduled_at, fetchAuctionState, fetchCurrentAuction]);
 
   if (!currentAuction && activeTab !== 'history') {
@@ -478,6 +523,8 @@ export const LiveAuctionScreen = () => {
   const isAuctionLive = currentAuction?.status === 'IN_PROGRESS';
   const isAuctionScheduled = currentAuction?.status === 'SCHEDULED';
   const isAuctionClosed = currentAuction?.status === 'CLOSED';
+  const isAuctionCancelled = currentAuction?.status === 'CANCELLED';
+  const isAuctionOver = isAuctionClosed || isAuctionCancelled;
 
   const renderAuctionControls = () => (
     <View style={styles.controlsCol}>
@@ -504,8 +551,10 @@ export const LiveAuctionScreen = () => {
               {isAuctionLive
                 ? `● LIVE SESSION · Started at ${formatTimeOnly(currentAuction.started_at) || 'recently'}`
                 : isAuctionScheduled
-                ? `📅 UPCOMING · Scheduled for ${formatTimeOnly(currentAuction.scheduled_at) || 'TBD'}`
-                : `✓ CONCLUDED · Finalized at ${formatTimeOnly(currentAuction.closed_at) || 'earlier'}`}
+                  ? `📅 UPCOMING · Scheduled for ${formatTimeOnly(currentAuction.scheduled_at) || 'TBD'}`
+                  : isAuctionCancelled
+                    ? `⛔ CANCELLED · No bids placed · ${formatTimeOnly(currentAuction.closed_at) || 'earlier'}`
+                    : `✓ CONCLUDED · Finalized at ${formatTimeOnly(currentAuction.closed_at) || 'earlier'}`}
             </Text>
           </View>
 
@@ -514,20 +563,22 @@ export const LiveAuctionScreen = () => {
             style={[
               styles.timerBadge,
               {
-                backgroundColor: isAuctionClosed
-                  ? 'rgba(16, 185, 129, 0.16)'
-                  : isAuctionScheduled
-                  ? 'rgba(245, 158, 11, 0.16)'
-                  : remainingSeconds <= 30
-                  ? 'rgba(239, 68, 68, 0.18)'
-                  : 'rgba(212, 175, 55, 0.18)',
+                backgroundColor: isAuctionCancelled
+                  ? 'rgba(239, 68, 68, 0.16)'
+                  : isAuctionClosed
+                    ? 'rgba(16, 185, 129, 0.16)'
+                    : isAuctionScheduled
+                      ? 'rgba(245, 158, 11, 0.16)'
+                      : remainingSeconds <= 30
+                        ? 'rgba(239, 68, 68, 0.18)'
+                        : 'rgba(212, 175, 55, 0.18)',
                 borderColor: isAuctionClosed
                   ? 'rgba(16, 185, 129, 0.4)'
                   : isAuctionScheduled
-                  ? 'rgba(245, 158, 11, 0.4)'
-                  : remainingSeconds <= 30
-                  ? 'rgba(239, 68, 68, 0.45)'
-                  : 'rgba(212, 175, 55, 0.4)',
+                    ? 'rgba(245, 158, 11, 0.4)'
+                    : remainingSeconds <= 30
+                      ? 'rgba(239, 68, 68, 0.45)'
+                      : 'rgba(212, 175, 55, 0.4)',
                 borderWidth: 1,
               },
             ]}
@@ -538,10 +589,10 @@ export const LiveAuctionScreen = () => {
                 isAuctionClosed
                   ? '#10B981'
                   : isAuctionScheduled
-                  ? '#D97706'
-                  : remainingSeconds <= 30
-                  ? '#EF4444'
-                  : '#D4AF37'
+                    ? '#D97706'
+                    : remainingSeconds <= 30
+                      ? '#EF4444'
+                      : '#D4AF37'
               }
             />
             <Text
@@ -551,24 +602,26 @@ export const LiveAuctionScreen = () => {
                   color: isAuctionClosed
                     ? '#10B981'
                     : isAuctionScheduled
-                    ? '#D97706'
-                    : remainingSeconds <= 30
-                    ? '#EF4444'
-                    : '#D4AF37',
+                      ? '#D97706'
+                      : remainingSeconds <= 30
+                        ? '#EF4444'
+                        : '#D4AF37',
                   fontWeight: '800',
                   marginLeft: 4,
                 },
               ]}
             >
-              {isAuctionClosed
-                ? 'COMPLETED'
-                : isAuctionScheduled
-                ? (remainingSeconds > 0
-                    ? `STARTS IN ${Math.floor(remainingSeconds / 60)}:${(remainingSeconds % 60).toString().padStart(2, '0')}`
-                    : 'FROZEN · AWAITING ADMIN START')
-                : remainingSeconds > 0
-                ? `${Math.floor(remainingSeconds / 60)}:${(remainingSeconds % 60).toString().padStart(2, '0')}`
-                : 'CONCLUDING'}
+              {isAuctionCancelled
+                ? 'CANCELLED'
+                : isAuctionClosed
+                  ? 'COMPLETED'
+                  : isAuctionScheduled
+                    ? (remainingSeconds > 0
+                      ? `STARTS IN ${Math.floor(remainingSeconds / 60)}:${(remainingSeconds % 60).toString().padStart(2, '0')}`
+                      : 'FROZEN · AWAITING ADMIN START')
+                    : remainingSeconds > 0
+                      ? `${Math.floor(remainingSeconds / 60)}:${(remainingSeconds % 60).toString().padStart(2, '0')}`
+                      : 'ENDING…'}
             </Text>
           </View>
 
@@ -597,7 +650,19 @@ export const LiveAuctionScreen = () => {
         </View>
 
         {/* Active Ticket Status Badge / Application Banner */}
-        {activeTicket?.status === 'ACTIVE' ? (
+        {isAuctionOver ? null : isSpectatorOnly ? (
+          <View style={{ marginHorizontal: 16, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: 'rgba(99, 102, 241, 0.12)', borderWidth: 1, borderColor: 'rgba(99, 102, 241, 0.4)', flexDirection: 'row', alignItems: 'center' }}>
+            <Award size={16} color="#6366F1" />
+            <View style={{ marginLeft: 8, flex: 1 }}>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#6366F1' }}>
+                Spectator Mode · You already won an earlier month
+              </Text>
+              <Text style={{ fontSize: 10, color: theme.text.secondary, marginTop: 2 }}>
+                You can watch the live auction and all bids, but bidding is only open to non-prized subscribers.
+              </Text>
+            </View>
+          </View>
+        ) : activeTicket?.status === 'ACTIVE' ? (
           <View style={{ marginHorizontal: 16, marginTop: 10, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(212, 175, 55, 0.12)', borderWidth: 1, borderColor: 'rgba(212, 175, 55, 0.35)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', overflow: 'hidden' }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
               <ShieldCheck size={15} color="#D4AF37" />
@@ -688,9 +753,9 @@ export const LiveAuctionScreen = () => {
             winnerInfo={
               currentAuction.winner_name
                 ? {
-                    winnerName: currentAuction.winner_name,
-                    ticketNumber: currentAuction.winner_ticket_number,
-                  }
+                  winnerName: currentAuction.winner_name,
+                  ticketNumber: currentAuction.winner_ticket_number,
+                }
                 : null
             }
           />
@@ -730,7 +795,19 @@ export const LiveAuctionScreen = () => {
       )}
 
       {isAuctionLive ? (
-        activeTicket?.status === 'ACTIVE' ? (
+        isSpectatorOnly ? (
+          <Card variant="goldAccent" style={[styles.closedCard, { marginTop: 16 }]}>
+            <View style={[styles.closedIconCircle, { backgroundColor: 'rgba(99, 102, 241, 0.15)' }]}>
+              <Users size={28} color="#6366F1" />
+            </View>
+            <Text style={[typography.h3, { color: theme.text.primary, marginTop: 8, fontWeight: '700' }]}>
+              Watching Live · View Only
+            </Text>
+            <Text style={[typography.caption, { color: theme.text.secondary, textAlign: 'center', marginTop: 4, lineHeight: 18, maxWidth: 300 }]}>
+              As a previous month's winner you can follow every bid in real time, but you cannot place bids.
+            </Text>
+          </Card>
+        ) : activeTicket?.status === 'ACTIVE' ? (
           <View style={{ marginTop: 16 }}>
             <ReverseBidSlider
               currentLowestBidPct={currentAuction.current_lowest_bid_pct}
@@ -739,6 +816,7 @@ export const LiveAuctionScreen = () => {
               minBidPct={Number(currentAuction.foreman_commission_pct || 5.0)}
               chitAmount={currentAuction.chit_amount}
               totalSubscribers={currentAuction.total_subscribers}
+              leaderName={currentAuction.bids[0]?.is_self ? 'You' : currentAuction.bids[0]?.bidder_name}
             />
 
             <Button
@@ -786,13 +864,15 @@ export const LiveAuctionScreen = () => {
             Auction Scheduled · Bidding Freezed
           </Text>
           <Text style={[typography.caption, { color: theme.text.secondary, textAlign: 'center', marginTop: 4, lineHeight: 18, maxWidth: 300 }]}>
-            {activeTicket?.status === 'ACTIVE'
-              ? `Token Approved (${activeTicket.ticket_code}). Bidding will automatically unlock when the auction session goes LIVE!`
-              : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
-              ? 'Your ticket application is pending Superadmin authorization. Bidding controls are freezed until approval.'
-              : 'Please apply for an auction bidding token below to qualify for bidding.'}
+            {isSpectatorOnly
+              ? 'You won an earlier month, so you can join as a spectator when this auction goes LIVE, but bidding is not available to you.'
+              : activeTicket?.status === 'ACTIVE'
+                ? `Token Approved (${activeTicket.ticket_code}). Bidding will automatically unlock when the auction session goes LIVE!`
+                : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
+                  ? 'Your ticket application is pending Superadmin authorization. Bidding controls are freezed until approval.'
+                  : 'Please apply for an auction bidding token below to qualify for bidding.'}
           </Text>
-          {(!activeTicket || (activeTicket.status !== 'ACTIVE' && activeTicket.status !== 'APPLIED' && activeTicket.status !== 'PENDING')) && (
+          {!isSpectatorOnly && (!activeTicket || (activeTicket.status !== 'ACTIVE' && activeTicket.status !== 'APPLIED' && activeTicket.status !== 'PENDING')) && (
             <Button
               title={activeTicketLoading ? 'Applying...' : 'Apply for Bidding Token'}
               variant="primary"
@@ -802,6 +882,19 @@ export const LiveAuctionScreen = () => {
               style={{ marginTop: 12 }}
             />
           )}
+        </Card>
+      ) : isAuctionCancelled ? (
+        <Card variant="goldAccent" style={[styles.closedCard, { marginTop: 16 }]}>
+          <View style={[styles.closedIconCircle, { backgroundColor: 'rgba(239, 68, 68, 0.15)' }]}>
+            <X size={30} color="#EF4444" />
+          </View>
+          <Text style={[typography.h2, { color: theme.text.primary, marginTop: 10 }]}>
+            Auction Cancelled
+          </Text>
+          <Text style={[typography.bodyMedium, { color: theme.text.secondary, textAlign: 'center', marginTop: 4, lineHeight: 19 }]}>
+            No bids were placed before the timer ended, so no winner was declared and no money moved.
+            The Foreman will schedule a fresh round for Month {currentAuction.month_number}.
+          </Text>
         </Card>
       ) : (
         <Card variant="goldAccent" style={[styles.closedCard, { marginTop: 16 }]}>
@@ -863,6 +956,16 @@ export const LiveAuctionScreen = () => {
                   <Text style={[typography.bodyMedium, { color: theme.text.primary, fontWeight: '700' }]}>
                     {bid.bidder_name}
                   </Text>
+                  <Text style={[typography.caption, { color: theme.text.muted, fontSize: 10, marginLeft: 6 }]}>
+                    #{bid.ticket_number}
+                  </Text>
+                  {currentAuction.bids[0]?.id === bid.id && (
+                    <View style={[styles.selfTag, { backgroundColor: '#D4AF37', marginRight: 4 }]}>
+                      <Text style={[typography.caption, { color: '#1B0813', fontSize: 9, fontWeight: '800' }]}>
+                        {isAuctionOver ? 'WINNER' : 'LEADING'}
+                      </Text>
+                    </View>
+                  )}
                   {bid.is_self && (
                     <View style={[styles.selfTag, { backgroundColor: theme.maroon.primary }]}>
                       <Text style={[typography.caption, { color: '#FFF', fontSize: 9, fontWeight: '800' }]}>YOU</Text>
@@ -926,19 +1029,23 @@ export const LiveAuctionScreen = () => {
           {userAuctionHistory.map((item) => {
             const isWinner = item.is_winner;
             const statusColor =
-              item.ticket_status === 'ACTIVE'
-                ? '#10B981'
-                : item.ticket_status === 'APPLIED' || item.ticket_status === 'PENDING'
-                ? '#F59E0B'
-                : item.ticket_status === 'USED'
-                ? '#D4AF37'
-                : item.ticket_status === 'EXPIRED'
-                ? '#64748B'
-                : '#EF4444';
+              item.auction_status === 'CANCELLED'
+                ? '#EF4444'
+                : item.ticket_status === 'ACTIVE'
+                  ? '#10B981'
+                  : item.ticket_status === 'APPLIED' || item.ticket_status === 'PENDING'
+                    ? '#F59E0B'
+                    : item.ticket_status === 'USED'
+                      ? '#D4AF37'
+                      : item.ticket_status === 'EXPIRED'
+                        ? '#64748B'
+                        : '#EF4444';
 
             return (
-              <View
+              <TouchableOpacity
                 key={item.ticket_id}
+                activeOpacity={0.75}
+                onPress={() => openHistoryDetail(item)}
                 style={[
                   styles.historyRow,
                   {
@@ -978,13 +1085,16 @@ export const LiveAuctionScreen = () => {
                       {item.ticket_status}
                     </Text>
                   </View>
-                  {item.winning_bid_pct !== null && (
+                  {item.winning_bid_pct !== null && item.winning_bid_pct !== undefined && (
                     <Text style={[typography.caption, { color: theme.text.muted, fontSize: 10.5, marginTop: 4 }]}>
                       Winning: {Number(item.winning_bid_pct).toFixed(1)}%
                     </Text>
                   )}
+                  <Text style={[typography.caption, { color: theme.maroon.primary, fontSize: 10.5, marginTop: 4, fontWeight: '700' }]}>
+                    View details ›
+                  </Text>
                 </View>
-              </View>
+              </TouchableOpacity>
             );
           })}
         </ScrollView>
@@ -1100,6 +1210,161 @@ export const LiveAuctionScreen = () => {
           )}
         </>
       )}
+
+      {/* ── Ticket History Detail Modal ── */}
+      <Modal
+        visible={Boolean(historyDetail)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setHistoryDetail(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' }}>
+          <View
+            style={{
+              maxHeight: '88%',
+              backgroundColor: theme.surface.base,
+              borderTopLeftRadius: 22,
+              borderTopRightRadius: 22,
+              padding: 18,
+              borderWidth: 1,
+              borderColor: theme.surface.border,
+            }}
+          >
+            {historyDetail && (() => {
+              const { item, loading, auction, bids, error } = historyDetail;
+              const cancelled = (auction?.status || item.auction_status) === 'CANCELLED';
+              const completed = (auction?.status || item.auction_status) === 'COMPLETED';
+              const chitAmount = Number(auction?.chit_amount || item.chit_amount || 0);
+              const winPct = auction?.winning_bid_pct ?? item.winning_bid_pct;
+              const prize = winPct != null ? chitAmount - (chitAmount * Number(winPct)) / 100 : null;
+              return (
+                <>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={[typography.h2, { color: theme.text.primary, fontWeight: '800' }]} numberOfLines={1}>
+                        {item.group_name}
+                      </Text>
+                      <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
+                        Month {item.month_number} · Ticket {item.ticket_code}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setHistoryDetail(null)} style={{ padding: 6 }}>
+                      <X size={20} color={theme.text.secondary} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Result summary */}
+                  <View
+                    style={{
+                      marginTop: 14,
+                      padding: 12,
+                      borderRadius: 12,
+                      backgroundColor: theme.surface.cardSubtle,
+                      borderWidth: 1,
+                      borderColor: theme.surface.border,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Ticket status</Text>
+                      <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
+                        {item.ticket_status}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Auction result</Text>
+                      <Text style={[typography.caption, { color: cancelled ? '#EF4444' : theme.text.primary, fontWeight: '700' }]}>
+                        {cancelled
+                          ? 'Cancelled · no bids'
+                          : completed
+                            ? `${Number(winPct).toFixed(1)}% discount`
+                            : (auction?.status || item.auction_status)}
+                      </Text>
+                    </View>
+                    {completed && (
+                      <>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                          <Text style={[typography.caption, { color: theme.text.secondary }]}>Winner</Text>
+                          <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
+                            {item.is_winner ? 'You 🎉' : auction?.winner_name || '-'}
+                            {auction?.winning_ticket_number ? ` (#${auction.winning_ticket_number})` : ''}
+                          </Text>
+                        </View>
+                        {prize != null && (
+                          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                            <Text style={[typography.caption, { color: theme.text.secondary }]}>Prize money</Text>
+                            <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
+                              ₹{prize.toLocaleString('en-IN')}
+                            </Text>
+                          </View>
+                        )}
+                      </>
+                    )}
+                    {item.my_best_bid_pct != null && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                        <Text style={[typography.caption, { color: theme.text.secondary }]}>Your best bid</Text>
+                        <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
+                          {Number(item.my_best_bid_pct).toFixed(1)}%
+                        </Text>
+                      </View>
+                    )}
+                    {(auction?.closed_at || item.closed_at) && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
+                        <Text style={[typography.caption, { color: theme.text.secondary }]}>Closed at</Text>
+                        <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
+                          {new Date(auction?.closed_at || item.closed_at).toLocaleString('en-IN')}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  {/* Full bid history */}
+                  <Text style={[typography.h3, { color: theme.text.primary, fontWeight: '700', marginTop: 16, marginBottom: 8 }]}>
+                    All Bids ({bids.length})
+                  </Text>
+                  {loading ? (
+                    <View style={{ paddingVertical: 30, alignItems: 'center' }}>
+                      <ActivityIndicator color={theme.maroon.primary} />
+                    </View>
+                  ) : error ? (
+                    <Text style={[typography.caption, { color: '#EF4444', paddingVertical: 16 }]}>{error}</Text>
+                  ) : bids.length === 0 ? (
+                    <Text style={[typography.caption, { color: theme.text.secondary, paddingVertical: 16 }]}>
+                      No bids were placed in this auction.
+                    </Text>
+                  ) : (
+                    <ScrollView style={{ maxHeight: 320 }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+                      {bids.map((b, idx) => (
+                        <View
+                          key={b.id}
+                          style={[
+                            styles.bidRow,
+                            {
+                              backgroundColor: b.is_self ? 'rgba(56, 0, 12, 0.08)' : theme.surface.cardSubtle,
+                              borderColor: b.is_self ? theme.maroon.primary : theme.surface.border,
+                            },
+                          ]}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[typography.bodyMedium, { color: theme.text.primary, fontWeight: '700' }]}>
+                              {idx + 1}. {b.bidder_name}{b.is_self ? ' (You)' : ''}
+                            </Text>
+                            <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 11, marginTop: 2 }]}>
+                              Ticket #{b.ticket_number} · {b.timestamp}
+                            </Text>
+                          </View>
+                          <Text style={[typography.numericMedium, { color: theme.maroon.primary, fontWeight: '800' }]}>
+                            {b.bid_pct.toFixed(1)}%
+                          </Text>
+                        </View>
+                      ))}
+                    </ScrollView>
+                  )}
+                </>
+              );
+            })()}
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 };

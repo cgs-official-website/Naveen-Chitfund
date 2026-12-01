@@ -34,8 +34,8 @@ export async function finalizeAuctionClose({
   }
   const auction = auctionRes.rows[0];
 
-  if (auction.status === 'COMPLETED') {
-    return { alreadyCompleted: true, auction };
+  if (auction.status === 'COMPLETED' || auction.status === 'CANCELLED') {
+    return { alreadyCompleted: true, alreadyClosed: true, status: auction.status, auction };
   }
 
   const groupRes = await query('SELECT * FROM chit_groups WHERE id = $1', [auction.chit_group_id]);
@@ -44,55 +44,40 @@ export async function finalizeAuctionClose({
   }
   const group = groupRes.rows[0];
 
-  // 1. Check Redis live state
-  const rawState = await redis.get(auctionKey(auctionId));
-  const state = rawState ? JSON.parse(rawState) : null;
-  let winningPct = state?.highestBidPct ?? state?.lowestBidPct ?? null;
-  let winningSubId = state?.bidderSubscriptionId || null;
-  let winningTicket = state?.bidderTicketNumber || null;
+  // 1. Resolve the winner from the PostgreSQL bid audit trail (source of truth):
+  //    highest discount wins, earliest bid breaks ties.
+  let winningPct = null;
+  let winningSubId = null;
+  let winningTicket = null;
 
-  // 2. If no bids in Redis, inspect PostgreSQL auction_bids audit log
-  if (!winningPct || !winningSubId) {
-    const topBidRes = await query(
-      `SELECT b.*, s.ticket_number
-       FROM auction_bids b
-       JOIN subscriptions s ON s.id = b.subscription_id
-       WHERE b.auction_id = $1
-       ORDER BY b.bid_pct DESC, b.bid_at ASC LIMIT 1`,
-      [auctionId]
-    );
-    if (topBidRes.rows.length) {
-      winningPct = Number(topBidRes.rows[0].bid_pct);
-      winningSubId = topBidRes.rows[0].subscription_id;
-      winningTicket = topBidRes.rows[0].ticket_number;
+  const topBidRes = await query(
+    `SELECT b.*, s.ticket_number
+     FROM auction_bids b
+     JOIN subscriptions s ON s.id = b.subscription_id
+     WHERE b.auction_id = $1
+     ORDER BY b.bid_pct DESC, b.bid_at ASC LIMIT 1`,
+    [auctionId]
+  );
+  if (topBidRes.rows.length) {
+    winningPct = Number(topBidRes.rows[0].bid_pct);
+    winningSubId = topBidRes.rows[0].subscription_id;
+    winningTicket = topBidRes.rows[0].ticket_number;
+  } else {
+    // 2. Fallback to live cache only if the DB has no row (should not normally happen)
+    const rawState = await redis.get(auctionKey(auctionId));
+    const state = rawState ? JSON.parse(rawState) : null;
+    const cachedPct = state?.highestBidPct ?? state?.lowestBidPct ?? null;
+    if (cachedPct && state?.bidderSubscriptionId) {
+      winningPct = Number(cachedPct);
+      winningSubId = state.bidderSubscriptionId;
+      winningTicket = state.bidderTicketNumber || null;
     }
   }
 
-  // 3. Fallback to 5% statutory foreman commission floor if no subscriber placed a bid
+  // 3. NO BIDS PLACED -> the auction is CANCELLED automatically.
+  //    No ticket holder is declared winner, no subscription status changes, no ledger entries.
   if (!winningPct || !winningSubId) {
-    const subRes = await query(
-      `SELECT id, ticket_number FROM subscriptions
-       WHERE chit_group_id = $1 AND subscriber_status = 'NPS'
-       ORDER BY ticket_number ASC LIMIT 1`,
-      [auction.chit_group_id]
-    );
-
-    if (subRes.rows.length) {
-      winningPct = Number(group.foreman_commission_pct || 5);
-      winningSubId = subRes.rows[0].id;
-      winningTicket = subRes.rows[0].ticket_number;
-    } else {
-      const anySubRes = await query(
-        `SELECT id, ticket_number FROM subscriptions WHERE chit_group_id = $1 ORDER BY ticket_number ASC LIMIT 1`,
-        [auction.chit_group_id]
-      );
-      if (!anySubRes.rows.length) {
-        throw new ApiError(400, 'Cannot close auction: no eligible subscribers found in group');
-      }
-      winningPct = Number(group.foreman_commission_pct || 5);
-      winningSubId = anySubRes.rows[0].id;
-      winningTicket = anySubRes.rows[0].ticket_number;
-    }
+    return cancelAuctionNoBids({ auction, group, actorId, actorType, reason, forceClosed, io });
   }
 
   // 4. Execute atomic database transaction
@@ -244,5 +229,96 @@ export async function finalizeAuctionClose({
       subscriptionId: p.subscriptionId,
       amount: toRupees(p.amountPaise),
     })),
+  };
+}
+
+
+/**
+ * Cancels an auction that ended with zero bids.
+ * - Status -> CANCELLED (no winner, no payout, no dividend, no SB/PS transition)
+ * - All open tickets -> EXPIRED
+ * - Audit log + realtime broadcast + group notification
+ */
+async function cancelAuctionNoBids({ auction, group, actorId, actorType, reason, forceClosed, io }) {
+  const auctionId = auction.id;
+  const cancelReason = reason || 'Auction cancelled automatically: no bids were placed';
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE chit_auctions
+       SET status = 'CANCELLED', winning_bid_pct = NULL, winning_subscription_id = NULL, closed_at = now()
+       WHERE id = $1`,
+      [auctionId]
+    );
+
+    await expireAuctionTickets(client, auctionId, null);
+
+    await logAuditEvent(client, {
+      eventType: 'AUCTION_CANCELLED_NO_BIDS',
+      actorId,
+      actorType,
+      entityType: 'chit_auctions',
+      entityId: auctionId,
+      metadata: {
+        reason: cancelReason,
+        monthNumber: auction.month_number,
+        forceClosed,
+      },
+    });
+  });
+
+  try {
+    await redis.del(auctionKey(auctionId));
+    await redis.del(auctionBidsKey(auctionId));
+  } catch (redisErr) {
+    console.warn('[AuctionClose] Redis cleanup warning:', redisErr.message);
+  }
+
+  const closedAtIso = new Date().toISOString();
+  if (io) {
+    broadcastClose(io, auctionId, {
+      cancelled: true,
+      status: 'CANCELLED',
+      winningBidPct: null,
+      winningSubscriptionId: null,
+      winningTicketNumber: null,
+      closedAt: closedAtIso,
+      forceClosed,
+      reason: cancelReason,
+    });
+    io.to(`auction:${auctionId}`).emit('auction:tickets_expired', { auctionId });
+    io.emit('auction:cancelled', { auctionId, closedAt: closedAtIso, reason: cancelReason });
+  }
+
+  try {
+    await sendGroupNotification({
+      io,
+      chitGroupId: auction.chit_group_id,
+      title: `Auction Cancelled: ${group.name}`,
+      body: `Month #${auction.month_number} auction for ${group.name} was cancelled because no bids were placed. It will be rescheduled by the Foreman.`,
+      category: 'AUCTION',
+      data: {
+        auctionId,
+        chitGroupId: auction.chit_group_id,
+        monthNumber: auction.month_number,
+        status: 'CANCELLED',
+      },
+    });
+  } catch (notifErr) {
+    console.warn('[AuctionClose] Notification dispatch error:', notifErr.message);
+  }
+
+  return {
+    auctionId,
+    status: 'CANCELLED',
+    cancelled: true,
+    winningBidPct: null,
+    winningSubscriptionId: null,
+    winnerSubscriptionId: null,
+    winningTicketNumber: null,
+    closedAt: closedAtIso,
+    prizeAmount: 0,
+    dividendPerSubscriber: [],
+    message: 'Auction cancelled: no bids were placed',
   };
 }

@@ -106,7 +106,9 @@ router.get(
               ca.winning_bid_pct, ca.closed_at,
               cg.name AS group_name, cg.chit_amount,
               s.ticket_number,
-              (ca.winning_subscription_id = s.id) AS is_winner
+              (ca.winning_subscription_id = s.id) AS is_winner,
+              (SELECT MAX(b.bid_pct) FROM auction_bids b
+                 WHERE b.auction_id = ca.id AND b.subscription_id = s.id) AS my_best_bid_pct
        FROM auction_tickets t
        JOIN chit_auctions ca ON ca.id = t.auction_id
        JOIN chit_groups cg ON cg.id = ca.chit_group_id
@@ -124,9 +126,69 @@ router.get(
   })
 );
 
+// GET /api/v1/auctions/:id/bids  (auth'd) — who bid how much (names, not just ticket numbers)
+// Used by the live bid feed and by the ticket-history detail view.
+router.get(
+  '/auctions/:id/bids',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const auctionId = req.params.id;
+    const userId = req.user.userId;
+
+    const auctionRes = await query(
+      `SELECT ca.id, ca.chit_group_id, ca.month_number, ca.status, ca.winning_bid_pct,
+              ca.winning_subscription_id, ca.scheduled_at, ca.started_at, ca.closed_at,
+              ca.duration_seconds,
+              cg.name AS chit_group_name, cg.chit_amount,
+              ws.ticket_number AS winning_ticket_number, wu.full_name AS winner_name
+       FROM chit_auctions ca
+       JOIN chit_groups cg ON cg.id = ca.chit_group_id
+       LEFT JOIN subscriptions ws ON ws.id = ca.winning_subscription_id
+       LEFT JOIN users wu ON wu.id = ws.user_id
+       WHERE ca.id = $1`,
+      [auctionId]
+    );
+    if (!auctionRes.rows.length) throw new ApiError(404, 'Auction not found');
+    const auction = auctionRes.rows[0];
+
+    // Only members of this chit group may see the bidder names
+    const memberRes = await query(
+      'SELECT id FROM subscriptions WHERE chit_group_id = $1 AND user_id = $2',
+      [auction.chit_group_id, userId]
+    );
+    if (!memberRes.rows.length) throw new ApiError(403, 'You are not a subscriber of this chit group');
+
+    const bidsRes = await query(
+      `SELECT b.id, b.bid_pct, b.bid_at, b.subscription_id,
+              s.ticket_number, u.full_name AS bidder_name,
+              (s.user_id = $2) AS is_self
+       FROM auction_bids b
+       JOIN subscriptions s ON s.id = b.subscription_id
+       JOIN users u ON u.id = s.user_id
+       WHERE b.auction_id = $1
+       ORDER BY b.bid_pct DESC, b.bid_at ASC`,
+      [auctionId, userId]
+    );
+
+    const chitAmount = Number(auction.chit_amount);
+    const bids = bidsRes.rows.map((b) => ({
+      id: b.id,
+      bid_pct: Number(b.bid_pct),
+      bid_at: b.bid_at,
+      ticket_number: b.ticket_number,
+      bidder_name: b.bidder_name || `Subscriber #${b.ticket_number}`,
+      is_self: Boolean(b.is_self),
+      discount_amount: Math.round((chitAmount * Number(b.bid_pct)) / 100),
+    }));
+
+    res.json({ success: true, data: { auction, bids } });
+  })
+);
+
 // GET /api/v1/auctions/:id
 router.get(
   '/auctions/:id',
+  requireAuth,
   asyncHandler(async (req, res) => {
     const { rows } = await query(
       `SELECT ca.*, cg.name AS chit_group_name, cg.chit_amount, cg.foreman_commission_pct,
@@ -143,6 +205,18 @@ router.get(
     if (!rows.length) throw new ApiError(404, 'Auction not found');
 
     const auction = rows[0];
+
+    // Live auction rooms are private to the chit group's subscribers (staff roles are exempt)
+    if (!['admin', 'superadmin'].includes(req.user.role)) {
+      const memberRes = await query(
+        'SELECT 1 FROM subscriptions WHERE chit_group_id = $1 AND user_id = $2',
+        [auction.chit_group_id, req.user.userId]
+      );
+      if (!memberRes.rows.length) {
+        throw new ApiError(403, 'Live auctions are only visible to subscribers of this chit group');
+      }
+    }
+
     let liveState = null;
     if (auction.status === 'LIVE') {
       const raw = await redis.get(auctionKey(req.params.id));
@@ -151,7 +225,7 @@ router.get(
         liveState = createLiveAuctionState({
           minBidPct: Number(auction.foreman_commission_pct || 5),
           durationSeconds: auction.duration_seconds || 300,
-          startedAt: auction.started_at || auction.created_at || Date.now(),
+          startedAt: auction.started_at || Date.now(),
         });
         await redis.set(auctionKey(req.params.id), JSON.stringify(liveState));
       }
@@ -319,6 +393,15 @@ router.post(
     const auction = auctionRes.rows[0];
     if (auction.status !== 'LIVE') throw new ApiError(400, 'Auction is not live');
 
+    // Hard stop: no bids once the fixed duration has elapsed (monitor closes it within seconds)
+    if (auction.started_at) {
+      const endsAtMs =
+        new Date(auction.started_at).getTime() + Number(auction.duration_seconds || 300) * 1000;
+      if (Date.now() >= endsAtMs) {
+        throw new ApiError(400, 'Bidding window has ended for this auction');
+      }
+    }
+
     // Subscription check
     const subRes = await query(
       `SELECT * FROM subscriptions WHERE chit_group_id = $1 AND user_id = $2`,
@@ -327,7 +410,10 @@ router.post(
     if (!subRes.rows.length) throw new ApiError(403, 'You are not a subscriber of this chit group');
     const subscription = subRes.rows[0];
     if (subscription.subscriber_status === 'PS' || subscription.subscriber_status === 'SB') {
-      throw new ApiError(400, 'Already prized or successful bidders cannot bid again');
+      throw new ApiError(
+        400,
+        'You have already won an earlier month. You can watch the live auction, but you cannot bid.'
+      );
     }
 
     // SERVER-SIDE TICKET VALIDATION:
@@ -371,12 +457,17 @@ router.post(
       );
     }
 
+    const bidderRes = await query('SELECT full_name FROM users WHERE id = $1', [req.user.userId]);
+    const bidderName = bidderRes.rows[0]?.full_name || `Subscriber #${subscription.ticket_number}`;
+
     const newState = {
+      ...state, // keep startedAt / durationSeconds / minBidPct so the clock is never reset by a bid
       lowestBidPct: bidPct,
       highestBidPct: bidPct,
       currentBidPct: bidPct,
       bidderSubscriptionId: subscription.id,
       bidderTicketNumber: subscription.ticket_number,
+      bidderName,
       bidderTicketCode: verifiedTicket.ticket_code,
       updatedAt: Date.now(),
     };
@@ -386,6 +477,7 @@ router.post(
       JSON.stringify({
         subscriptionId: subscription.id,
         ticketNumber: subscription.ticket_number,
+        bidderName,
         ticketCode: verifiedTicket.ticket_code,
         bidPct,
         at: Date.now(),
@@ -418,6 +510,8 @@ router.post(
       bidPct,
       subscriptionId: subscription.id,
       ticketNumber: subscription.ticket_number,
+      bidderName,
+      userId: req.user.userId,
       ticketCode: verifiedTicket.ticket_code,
       bidAt: new Date().toISOString(),
     });

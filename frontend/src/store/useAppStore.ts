@@ -133,6 +133,12 @@ export interface UserAuctionHistoryItem {
   chit_amount: number;
   ticket_number: number;
   is_winner: boolean;
+  my_best_bid_pct?: number | null;
+}
+
+export interface AuctionBidsDetail {
+  auction: any;
+  bids: BidItem[];
 }
 
 export interface Auction {
@@ -140,7 +146,7 @@ export interface Auction {
   chit_group_id: string;
   chit_group_name: string;
   month_number: number;
-  status: 'SCHEDULED' | 'IN_PROGRESS' | 'CLOSED';
+  status: 'SCHEDULED' | 'IN_PROGRESS' | 'CLOSED' | 'CANCELLED';
   scheduled_at: string;
   started_at?: string | null;
   closed_at?: string | null;
@@ -379,6 +385,7 @@ interface AppState {
   applyIncomingBid: (bidData: any) => void;
   closeCurrentAuction: (winnerData?: any) => void;
   fetchAuctionState: (auctionId: string) => Promise<void>;
+  fetchAuctionBidsDetail: (auctionId: string) => Promise<{ success: boolean; data?: AuctionBidsDetail; error?: string }>;
   makePayment: (subscriptionId: string, amount?: number) => Promise<{ success: boolean; error?: string }>;
   exportUserData: () => Promise<{ success: boolean; data?: any; error?: string }>;
   withdrawDPDPConsent: (purpose: string) => Promise<{ success: boolean; error?: string }>;
@@ -393,6 +400,74 @@ interface AppState {
   fetchAdminLedger: (filters?: { groupId?: string; subscriptionId?: string; from?: string; to?: string }) => Promise<{ success: boolean; data?: any; error?: string }>;
   setOffline: (offline: boolean) => void;
   reSyncAll: () => Promise<void>;
+}
+
+/** Fetch the full bid list (bidder names) for an auction, highest bid first. */
+async function fetchAuctionBidList(auctionId: string, chitAmount: number): Promise<BidItem[]> {
+  try {
+    const res = await apiClient.get(`/auctions/${auctionId}/bids`);
+    const rows: any[] = res.data?.data?.bids || [];
+    return rows.map((b: any) => ({
+      id: String(b.id),
+      bidder_name: b.bidder_name || `Subscriber #${b.ticket_number}`,
+      ticket_number: Number(b.ticket_number || 0),
+      bid_pct: Number(b.bid_pct),
+      discount_amount: Number(b.discount_amount ?? (chitAmount * Number(b.bid_pct)) / 100),
+      timestamp: b.bid_at ? new Date(b.bid_at).toLocaleTimeString('en-IN', { hour12: false }) : '',
+      is_self: Boolean(b.is_self),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** Map the /auctions/:id payload into the app's Auction shape. The server clock is the only timer source. */
+function buildAuctionFromDetail(
+  detail: any,
+  meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number },
+  bids: BidItem[]
+): Auction {
+  const isLive = detail.status === 'LIVE';
+  const isCompleted = detail.status === 'COMPLETED';
+  const isCancelled = detail.status === 'CANCELLED';
+  const timing = detail.timing || {};
+
+  let remSeconds = 0;
+  if (isLive) {
+    remSeconds = Number(timing.remainingSeconds ?? 0); // 0 means the window is over, never "restart"
+  } else if (detail.status === 'SCHEDULED') {
+    if (detail.scheduled_at) {
+      remSeconds = Math.max(0, Math.floor((new Date(detail.scheduled_at).getTime() - Date.now()) / 1000));
+    } else if (timing.startsInSeconds !== undefined) {
+      remSeconds = Number(timing.startsInSeconds);
+    }
+  }
+
+  const topBid = bids.length ? Math.max(...bids.map((b) => b.bid_pct)) : 0;
+
+  return {
+    id: detail.id,
+    chit_group_id: detail.chit_group_id,
+    chit_group_name: meta.name || detail.chit_group_name || 'Chit Group',
+    month_number: detail.month_number,
+    status: isLive ? 'IN_PROGRESS' : isCompleted ? 'CLOSED' : isCancelled ? 'CANCELLED' : 'SCHEDULED',
+    scheduled_at: detail.scheduled_at || new Date().toISOString(),
+    started_at: detail.started_at || timing.startedAt || null,
+    closed_at: detail.closed_at || null,
+    duration_seconds: Number(detail.duration_seconds || timing.durationSeconds || 300),
+    current_lowest_bid_pct: isCancelled
+      ? 0
+      : Number(detail.winning_bid_pct || detail.liveState?.highestBidPct || detail.liveState?.lowestBidPct || topBid || 0),
+    chit_amount: Number(meta.chitAmount || detail.chit_amount || 0),
+    total_subscribers: meta.totalSubscribers || detail.duration_months || 20,
+    present_subscribers: Number(detail.liveState?.presentCount || 0),
+    remaining_seconds: remSeconds,
+    starts_in_seconds: timing.startsInSeconds ?? null,
+    winner_name: detail.winner_name || null,
+    winner_ticket_number: detail.winning_ticket_number || null,
+    foreman_commission_pct: Number(detail.foreman_commission_pct || meta.commissionPct || 5.0),
+    bids,
+  };
 }
 
 const INITIAL_GROUPS: ChitGroup[] = [];
@@ -547,186 +622,47 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const chitsToInspect = passedChits && passedChits.length > 0 ? passedChits : state.activeChits;
 
+      const pickAuction = (auctions: any[]) =>
+        auctions.find((a: any) => a.status === 'LIVE') ||
+        auctions.find((a: any) => a.status === 'SCHEDULED') ||
+        // most recent finished round (completed OR cancelled for no bids)
+        auctions.find((a: any) => a.status === 'COMPLETED' || a.status === 'CANCELLED');
+
+      const loadAuction = async (
+        auctionSummary: any,
+        meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number }
+      ) => {
+        const detailRes = await apiClient.get(`/auctions/${auctionSummary.id}`);
+        const detail = detailRes.data?.data;
+        if (!detail) return false;
+        const bids = await fetchAuctionBidList(detail.id, Number(meta.chitAmount || detail.chit_amount || 0));
+        set({ currentAuction: buildAuctionFromDetail(detail, meta, bids) });
+        // Auto-fetch current user's ticket for this auction
+        get().fetchMyAuctionTicket(detail.id);
+        return true;
+      };
+
       // 1. Search auctions for user's subscribed chit groups
       for (const sub of chitsToInspect) {
         try {
           const res = await apiClient.get(`/chit-groups/${sub.chit_group_id}/auctions`);
-          const auctions = res.data?.data?.items || [];
-          // Prioritize LIVE first, then SCHEDULED, then recently COMPLETED
-          const liveAuction =
-            auctions.find((a: any) => a.status === 'LIVE') ||
-            auctions.find((a: any) => a.status === 'SCHEDULED') ||
-            auctions.find((a: any) => a.status === 'COMPLETED');
-          if (liveAuction) {
-            const detailRes = await apiClient.get(`/auctions/${liveAuction.id}`);
-            const detail = detailRes.data?.data;
-            if (detail) {
-              const bidsRes = detail.liveState?.bids || [];
-              const isLive = detail.status === 'LIVE';
-              const isCompleted = detail.status === 'COMPLETED';
-              const timing = detail.timing || {};
-
-              let remSeconds = 0;
-              if (isLive) {
-                if (timing.remainingSeconds !== undefined) {
-                  remSeconds = Number(timing.remainingSeconds);
-                } else if (detail.liveState?.remainingSeconds !== undefined) {
-                  remSeconds = Number(detail.liveState.remainingSeconds);
-                } else {
-                  const startedAt = detail.started_at || detail.liveState?.startedAt || detail.created_at;
-                  const dur = Number(detail.duration_seconds || detail.liveState?.durationSeconds || 300);
-                  if (startedAt) {
-                    const elapsed = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
-                    remSeconds = Math.max(0, dur - elapsed);
-                  } else {
-                    remSeconds = dur;
-                  }
-                }
-                if (remSeconds === 0 && !detail.closed_at) {
-                  remSeconds = 300;
-                }
-              } else if (detail.status === 'SCHEDULED') {
-                if (detail.scheduled_at) {
-                  const schedMs = new Date(detail.scheduled_at).getTime();
-                  remSeconds = Math.max(0, Math.floor((schedMs - Date.now()) / 1000));
-                } else if (timing.startsInSeconds !== undefined) {
-                  remSeconds = Number(timing.startsInSeconds);
-                }
-              }
-
-              set({
-                currentAuction: {
-                  id: detail.id,
-                  chit_group_id: detail.chit_group_id,
-                  chit_group_name: sub.chit_group_name || detail.chit_group_name || 'Chit Group',
-                  month_number: detail.month_number,
-                  status: isLive ? 'IN_PROGRESS' : isCompleted ? 'CLOSED' : 'SCHEDULED',
-                  scheduled_at: detail.scheduled_at || new Date().toISOString(),
-                  started_at: detail.started_at || timing.startedAt || (isLive ? detail.created_at : null),
-                  closed_at: detail.closed_at || null,
-                  duration_seconds: Number(detail.duration_seconds || timing.durationSeconds || 300),
-                  current_lowest_bid_pct: Number(detail.winning_bid_pct || detail.liveState?.highestBidPct || detail.liveState?.lowestBidPct || 0),
-                  chit_amount: Number(sub.chit_amount || detail.chit_amount || 0),
-                  total_subscribers: sub.total_installments || detail.duration_months || 20,
-                  present_subscribers: Number(detail.liveState?.presentCount || 0),
-                  remaining_seconds: remSeconds,
-                  starts_in_seconds: timing.startsInSeconds ?? null,
-                  winner_name: detail.winner_name || null,
-                  winner_ticket_number: detail.winning_ticket_number || null,
-                  foreman_commission_pct: Number(detail.foreman_commission_pct || 5.0),
-                  bids: bidsRes.map((b: any) => ({
-                    id: b.id || `b-${Date.now()}`,
-                    bidder_name: b.bidder_name || `Ticket #${b.ticket_number}`,
-                    ticket_number: Number(b.ticket_number || 0),
-                    bid_pct: Number(b.bid_pct),
-                    discount_amount: (Number(sub.chit_amount) * Number(b.bid_pct)) / 100,
-                    timestamp: b.bid_at ? new Date(b.bid_at).toLocaleTimeString('en-IN', { hour12: false }) : '',
-                  })),
-                },
-              });
-              // Auto-fetch current user's ticket for this auction
-              get().fetchMyAuctionTicket(detail.id);
-              return;
-            }
+          const auction = pickAuction(res.data?.data?.items || []);
+          if (
+            auction &&
+            (await loadAuction(auction, {
+              name: sub.chit_group_name,
+              chitAmount: Number(sub.chit_amount || 0),
+              totalSubscribers: sub.total_installments,
+            }))
+          ) {
+            return;
           }
         } catch {
           // Skip
         }
       }
 
-      // 2. Fallback: Search all open/available platform chit groups for active auction
-      const available =
-        state.availableGroups.length > 0
-          ? state.availableGroups
-          : await apiClient
-            .get('/chit-groups')
-            .then((r) => r.data?.data?.items || [])
-            .catch(() => []);
-
-      for (const group of available) {
-        try {
-          const res = await apiClient.get(`/chit-groups/${group.id}/auctions`);
-          const auctions = res.data?.data?.items || [];
-          const liveAuction =
-            auctions.find((a: any) => a.status === 'LIVE') ||
-            auctions.find((a: any) => a.status === 'SCHEDULED') ||
-            auctions.find((a: any) => a.status === 'COMPLETED');
-          if (liveAuction) {
-            const detailRes = await apiClient.get(`/auctions/${liveAuction.id}`);
-            const detail = detailRes.data?.data;
-            if (detail) {
-              const bidsRes = detail.liveState?.bids || [];
-              const isLive = detail.status === 'LIVE';
-              const isCompleted = detail.status === 'COMPLETED';
-              const timing = detail.timing || {};
-
-              let remSeconds = 0;
-              if (isLive) {
-                if (timing.remainingSeconds !== undefined) {
-                  remSeconds = Number(timing.remainingSeconds);
-                } else if (detail.liveState?.remainingSeconds !== undefined) {
-                  remSeconds = Number(detail.liveState.remainingSeconds);
-                } else {
-                  const startedAt = detail.started_at || detail.liveState?.startedAt || detail.created_at;
-                  const dur = Number(detail.duration_seconds || detail.liveState?.durationSeconds || 300);
-                  if (startedAt) {
-                    const elapsed = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
-                    remSeconds = Math.max(0, dur - elapsed);
-                  } else {
-                    remSeconds = dur;
-                  }
-                }
-                if (remSeconds === 0 && !detail.closed_at) {
-                  remSeconds = 300;
-                }
-              } else if (detail.status === 'SCHEDULED') {
-                if (detail.scheduled_at) {
-                  const schedMs = new Date(detail.scheduled_at).getTime();
-                  remSeconds = Math.max(0, Math.floor((schedMs - Date.now()) / 1000));
-                } else if (timing.startsInSeconds !== undefined) {
-                  remSeconds = Number(timing.startsInSeconds);
-                }
-              }
-
-              set({
-                currentAuction: {
-                  id: detail.id,
-                  chit_group_id: detail.chit_group_id,
-                  chit_group_name: group.name || detail.chit_group_name || 'Chit Group',
-                  month_number: detail.month_number,
-                  status: isLive ? 'IN_PROGRESS' : isCompleted ? 'CLOSED' : 'SCHEDULED',
-                  scheduled_at: detail.scheduled_at || new Date().toISOString(),
-                  started_at: detail.started_at || timing.startedAt || (isLive ? detail.created_at : null),
-                  closed_at: detail.closed_at || null,
-                  duration_seconds: Number(detail.duration_seconds || timing.durationSeconds || 300),
-                  current_lowest_bid_pct: Number(detail.winning_bid_pct || detail.liveState?.highestBidPct || detail.liveState?.lowestBidPct || 0),
-                  chit_amount: Number(group.chit_amount || detail.chit_amount || 0),
-                  total_subscribers: group.duration_months || 20,
-                  present_subscribers: Number(detail.liveState?.presentCount || 0),
-                  remaining_seconds: remSeconds,
-                  starts_in_seconds: timing.startsInSeconds ?? null,
-                  winner_name: detail.winner_name || null,
-                  winner_ticket_number: detail.winning_ticket_number || null,
-                  foreman_commission_pct: Number(group.foreman_commission_pct || detail.foreman_commission_pct || 5.0),
-                  bids: bidsRes.map((b: any) => ({
-                    id: b.id || `b-${Date.now()}`,
-                    bidder_name: b.bidder_name || `Ticket #${b.ticket_number}`,
-                    ticket_number: Number(b.ticket_number || 0),
-                    bid_pct: Number(b.bid_pct),
-                    discount_amount: (Number(group.chit_amount) * Number(b.bid_pct)) / 100,
-                    timestamp: b.bid_at ? new Date(b.bid_at).toLocaleTimeString('en-IN', { hour12: false }) : '',
-                  })),
-                },
-              });
-              // Auto-fetch current user's ticket for this auction
-              get().fetchMyAuctionTicket(detail.id);
-              return;
-            }
-          }
-        } catch {
-          // Skip
-        }
-      }
+      // Live auctions are private: only the user's own chit groups are inspected (no platform-wide fallback)
 
       // No live or scheduled auction found
       set({ currentAuction: null, activeTicket: null });
@@ -755,7 +691,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await Promise.all([get().fetchActiveChits(), get().fetchAvailableGroups()]);
       return { success: true };
     } catch (err: any) {
-        return { success: false, error: err.response?.data?.error || err.message || 'Failed to join chit group' };
+      return { success: false, error: err.response?.data?.error || err.message || 'Failed to join chit group' };
     }
   },
 
@@ -839,7 +775,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const discountAmount = (state.currentAuction.chit_amount * bidPct) / 100;
     const newBid: BidItem = {
       id: `b-${Date.now()}`,
-      bidder_name: `${ticketCode ? `[${ticketCode}] ` : ''}Ticket #${String(ticketNum).padStart(2, '0')} (${state.user?.full_name || 'You'})`,
+      bidder_name: state.user?.full_name || 'You',
       ticket_number: ticketNum,
       bid_pct: bidPct,
       discount_amount: discountAmount,
@@ -849,8 +785,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentAuction: {
         ...state.currentAuction,
-        current_lowest_bid_pct: bidPct,
-        bids: [newBid, ...state.currentAuction.bids],
+        current_lowest_bid_pct: Math.max(state.currentAuction.current_lowest_bid_pct, bidPct),
+        bids: [newBid, ...state.currentAuction.bids].sort((x, y) => y.bid_pct - x.bid_pct),
       },
     });
     return { success: true };
@@ -862,19 +798,22 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pct = Number(bidData.bidPct || 0);
     const ticket = Number(bidData.ticketNumber || 0);
     const isSelf = Boolean(
-      bidData.subscriptionId &&
-      state.activeChits.some((c) => c.id === bidData.subscriptionId)
+      (bidData.userId && bidData.userId === state.user?.id) ||
+      (bidData.subscriptionId && state.activeChits.some((c) => c.id === bidData.subscriptionId))
     );
 
-    // Skip duplicate self bid
-    if (isSelf && state.currentAuction.current_lowest_bid_pct >= pct) return;
+    // Skip if this exact bid is already in the feed (own optimistic entry or duplicate socket event)
+    const alreadyListed = state.currentAuction.bids.some(
+      (b) => Math.abs(b.bid_pct - pct) < 0.001 && b.ticket_number === ticket
+    );
+    if (alreadyListed) return;
 
     const discountAmount = (state.currentAuction.chit_amount * pct) / 100;
     const newBid: BidItem = {
       id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      bidder_name: isSelf
-        ? `Ticket #${String(ticket).padStart(2, '0')} (You)`
-        : `Ticket #${String(ticket).padStart(2, '0')}`,
+      bidder_name:
+        bidData.bidderName ||
+        (isSelf ? state.user?.full_name || 'You' : `Subscriber #${String(ticket).padStart(2, '0')}`),
       ticket_number: ticket,
       bid_pct: pct,
       discount_amount: discountAmount,
@@ -888,7 +827,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentAuction: {
         ...state.currentAuction,
         current_lowest_bid_pct: Math.max(state.currentAuction.current_lowest_bid_pct, pct),
-        bids: [newBid, ...state.currentAuction.bids.filter((b) => b.id !== newBid.id)],
+        bids: [newBid, ...state.currentAuction.bids].sort((x, y) => y.bid_pct - x.bid_pct),
       },
     });
   },
@@ -896,17 +835,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeCurrentAuction: (winnerData?: any) => {
     const state = get();
     if (!state.currentAuction) return;
+    const cancelled = Boolean(winnerData?.cancelled) || winnerData?.status === 'CANCELLED';
     set({
       currentAuction: {
         ...state.currentAuction,
-        status: 'CLOSED',
+        status: cancelled ? 'CANCELLED' : 'CLOSED',
         remaining_seconds: 0,
         closed_at: winnerData?.closedAt || new Date().toISOString(),
-        winner_name: winnerData?.winnerName || winnerData?.fullName || state.currentAuction.winner_name,
-        winner_ticket_number: winnerData?.winningTicketNumber || state.currentAuction.winner_ticket_number,
-        current_lowest_bid_pct: winnerData?.winningBidPct ?? state.currentAuction.current_lowest_bid_pct,
+        winner_name: cancelled ? null : winnerData?.winnerName || winnerData?.fullName || state.currentAuction.winner_name,
+        winner_ticket_number: cancelled
+          ? null
+          : winnerData?.winningTicketNumber || state.currentAuction.winner_ticket_number,
+        current_lowest_bid_pct: cancelled
+          ? 0
+          : winnerData?.winningBidPct ?? state.currentAuction.current_lowest_bid_pct,
       },
     });
+    // Pull the authoritative winner name / bid list from the server
+    get().fetchAuctionState(state.currentAuction.id);
   },
 
   fetchAuctionState: async (auctionId: string) => {
@@ -915,33 +861,53 @@ export const useAppStore = create<AppState>((set, get) => ({
       const data = res.data?.data;
       if (data) {
         const state = get();
-        const livePct = data.liveState?.highestBidPct ?? data.liveState?.lowestBidPct ?? data.winning_bid_pct;
         const isLive = data.status === 'LIVE';
         const isCompleted = data.status === 'COMPLETED';
+        const isCancelled = data.status === 'CANCELLED';
         const timing = data.timing || {};
-        const remaining = isLive
-          ? (timing.remainingSeconds ?? data.liveState?.remainingSeconds ?? (state.currentAuction?.remaining_seconds || 300))
-          : 0;
+        // Server clock only. 0 means the window is over — it must never be reset to a default.
+        const remaining = isLive ? Number(timing.remainingSeconds ?? 0) : 0;
 
-        if (state.currentAuction) {
+        if (state.currentAuction && state.currentAuction.id === auctionId) {
+          const chitAmount = Number(state.currentAuction.chit_amount || data.chit_amount || 0);
+          const bids = await fetchAuctionBidList(auctionId, chitAmount);
+          const topBid = bids.length ? Math.max(...bids.map((b) => b.bid_pct)) : 0;
+          const livePct = isCancelled
+            ? 0
+            : Number(data.winning_bid_pct || data.liveState?.highestBidPct || data.liveState?.lowestBidPct || topBid || 0);
+
+          const latest = get().currentAuction;
+          if (!latest || latest.id !== auctionId) return;
           set({
             currentAuction: {
-              ...state.currentAuction,
-              current_lowest_bid_pct: livePct ? Number(livePct) : state.currentAuction.current_lowest_bid_pct,
-              status: isLive ? 'IN_PROGRESS' : isCompleted ? 'CLOSED' : 'SCHEDULED',
+              ...latest,
+              current_lowest_bid_pct: livePct,
+              status: isLive ? 'IN_PROGRESS' : isCompleted ? 'CLOSED' : isCancelled ? 'CANCELLED' : 'SCHEDULED',
               remaining_seconds: remaining,
-              started_at: data.started_at || timing.startedAt || state.currentAuction.started_at,
-              closed_at: data.closed_at || state.currentAuction.closed_at,
-              duration_seconds: Number(data.duration_seconds || timing.durationSeconds || state.currentAuction.duration_seconds || 300),
-              winner_name: data.winner_name || state.currentAuction.winner_name,
-              winner_ticket_number: data.winning_ticket_number || state.currentAuction.winner_ticket_number,
-              foreman_commission_pct: Number(data.foreman_commission_pct || state.currentAuction.foreman_commission_pct || 5.0),
+              started_at: data.started_at || timing.startedAt || latest.started_at,
+              closed_at: data.closed_at || latest.closed_at,
+              duration_seconds: Number(data.duration_seconds || timing.durationSeconds || latest.duration_seconds || 300),
+              winner_name: isCancelled ? null : data.winner_name || latest.winner_name,
+              winner_ticket_number: isCancelled ? null : data.winning_ticket_number || latest.winner_ticket_number,
+              foreman_commission_pct: Number(data.foreman_commission_pct || latest.foreman_commission_pct || 5.0),
+              bids: bids.length ? bids : latest.bids,
             },
           });
         }
       }
     } catch (err: any) {
       console.warn('Failed to fetch auction state:', err.message);
+    }
+  },
+  fetchAuctionBidsDetail: async (auctionId: string) => {
+    try {
+      const res = await apiClient.get(`/auctions/${auctionId}/bids`);
+      const data = res.data?.data;
+      const chitAmount = Number(data?.auction?.chit_amount || 0);
+      const bids = await fetchAuctionBidList(auctionId, chitAmount);
+      return { success: true, data: { auction: data?.auction, bids } };
+    } catch (err: any) {
+      return { success: false, error: err.response?.data?.error || err.message || 'Failed to load auction details' };
     }
   },
   fetchActivePrizeClaim: async () => {

@@ -45,8 +45,10 @@ function broadcastBid(io, auctionId, payload) {
   const data = { auctionId, ...payload };
   io.to(room).emit('bid_placed', data);
   io.to(room).emit('auction:bid', data);
-  io.emit('bid_placed', data);
-  io.emit('auction:bid', data);
+  // Global ping (dashboards refresh) carries NO bidder identity
+  const { bidderName, userId, subscriptionId, ticketCode, ...publicData } = data;
+  io.emit('bid_placed', publicData);
+  io.emit('auction:bid', publicData);
 }
 
 function broadcastClose(io, auctionId, payload) {

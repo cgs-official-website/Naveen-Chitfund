@@ -449,17 +449,21 @@ router.post(
 
     // Check if an auction already exists for this group and month
     const existing = await query(
-      'SELECT id, status FROM chit_auctions WHERE chit_group_id = $1 AND month_number = $2',
+      "SELECT id, status FROM chit_auctions WHERE chit_group_id = $1 AND month_number = $2 AND status <> 'CANCELLED'",
       [chitGroupId, monthNumber]
     );
     if (existing.rows.length) {
       throw new ApiError(400, `Auction for Month #${monthNumber} already exists (${existing.rows[0].status})`);
     }
 
-    const initialStatus = startImmediately ? 'LIVE' : 'SCHEDULED';
-    const scheduledDate = scheduledAt
-      ? new Date(scheduledAt).toISOString()
-      : new Date(Date.now() + 3600 * 1000).toISOString();
+    // Always create as SCHEDULED; startAuctionSession() flips it to LIVE and stamps started_at,
+    // which is what the fixed-duration countdown and auto-close monitor depend on.
+    const initialStatus = 'SCHEDULED';
+    const scheduledDate = startImmediately
+      ? new Date().toISOString()
+      : scheduledAt
+        ? new Date(scheduledAt).toISOString()
+        : new Date(Date.now() + 3600 * 1000).toISOString();
     const limitCount = maxParticipants || group.duration_months || 20;
     const durationSeconds = Number(durationMinutes || 5) * 60;
 
@@ -486,12 +490,13 @@ router.post(
     const io = req.app.get('io');
 
     if (startImmediately) {
-      await startAuctionSession({
+      const started = await startAuctionSession({
         auctionId: newAuction.id,
         actorId: req.superAdmin?.id || null,
         actorType: 'SUPERADMIN',
         io,
       });
+      newAuction = started || newAuction;
     } else {
       // Scheduled: notify subscribers so they can apply for tokens in advance
       try {
@@ -537,7 +542,7 @@ router.post(
         actorType: 'SUPERADMIN',
         entityType: 'chit_auctions',
         entityId: newAuction.id,
-        metadata: { chitGroupId, monthNumber, status: initialStatus, maxParticipants: limitCount, scheduledAt: scheduledDate, durationSeconds },
+        metadata: { chitGroupId, monthNumber, status: startImmediately ? 'LIVE' : initialStatus, maxParticipants: limitCount, scheduledAt: scheduledDate, durationSeconds },
         ipAddress: req.ip,
       });
     } catch (auditErr) {

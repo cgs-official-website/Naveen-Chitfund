@@ -11,6 +11,7 @@ export const ReverseBidSlider = ({
   maxBidPct = 40.0,
   chitAmount,
   totalSubscribers = 20,
+  leaderName = null,
 }) => {
   const { theme, typography } = useTheme();
 
@@ -20,6 +21,7 @@ export const ReverseBidSlider = ({
     (currentLowestBidPct || 0) > 0 ? Number((currentLowestBidPct + 0.5).toFixed(1)) : minBidPct
   );
 
+  // Decrement can never go below (last bid + step): you must always beat the previous bid.
   const handleDecrease = () => {
     const nextVal = Math.max(effectiveMin, selectedBidPct - step);
     onBidChange(Number(nextVal.toFixed(1)));
@@ -46,13 +48,13 @@ export const ReverseBidSlider = ({
   return (
     <View style={[styles.container, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
       <View style={styles.headerRow}>
-        <View>
+        <View style={{ flex: 1, marginRight: 10 }}>
           <Text style={[typography.h3, { color: theme.text.primary }]}>Your Reverse Bid</Text>
           <Text style={[typography.caption, { color: theme.text.secondary }]}>
-            {(currentLowestBidPct || 0) > 0 ? `Current best: ${currentLowestBidPct.toFixed(1)}% · ` : `Min floor: ${effectiveMin.toFixed(1)}% · `}Legal Cap: {maxBidPct}%
+            {(currentLowestBidPct || 0) > 0 ? `Current best: ${currentLowestBidPct.toFixed(1)}%${leaderName ? ` by ${leaderName}` : ''} · Next min: ${effectiveMin.toFixed(1)}% · ` : `Min floor: ${effectiveMin.toFixed(1)}% · `}Legal Cap: {maxBidPct}%
           </Text>
         </View>
-        <View style={[styles.discountBadge, { backgroundColor: theme.maroon.primary + '15' }]}>
+        <View style={[styles.discountBadge, { backgroundColor: theme.maroon.primary + '15', flexShrink: 0 }]}>
           <TrendingUp size={14} color={theme.maroon.primary} />
           <Text style={[typography.numericMedium, { color: theme.maroon.primary, fontWeight: '700', marginLeft: 4 }]}>
             {selectedBidPct.toFixed(1)}%

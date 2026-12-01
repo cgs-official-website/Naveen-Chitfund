@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
-import { Eye, AlertOctagon, Plus, Play, Gavel, Check, XCircle, UserCheck, Users, RefreshCw } from 'lucide-react';
+import { Eye, AlertOctagon, Plus, Play, Gavel, Check, XCircle, UserCheck, Users, RefreshCw, Timer, Ban } from 'lucide-react';
 import { api } from '../api/client';
 import { DataTable } from '../components/common/DataTable';
 import { FilterBar } from '../components/common/FilterBar';
@@ -18,8 +18,11 @@ export const AuctionsPage = () => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState('');
+<<<<<<< Updated upstream
   const [search, setSearch] = useSearchTerm();
   useEffect(() => { setPage(1); }, [search]);
+=======
+>>>>>>> Stashed changes
   const [selectedAuctionId, setSelectedAuctionId] = useState(null);
   const [forceCloseTarget, setForceCloseTarget] = useState(null);
   const [modalTab, setModalTab] = useState('bids'); // 'bids' | 'tickets'
@@ -35,6 +38,7 @@ export const AuctionsPage = () => {
   // Live Socket bids stream state
   const [liveBids, setLiveBids] = useState([]);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+<<<<<<< Updated upstream
   const socketRef = useRef(null);
   const selectedAuctionIdRef = useRef(selectedAuctionId);
   const { data, isLoading } = useQuery({
@@ -42,6 +46,16 @@ export const AuctionsPage = () => {
     queryFn: async () => {
       const res = await api.get('/api/v1/superadmin/auctions', {
         params: { page, limit: pageSize, status: statusFilter || undefined, q: search || undefined },
+=======
+  const [nowMs, setNowMs] = useState(Date.now());
+  const socketRef = useRef(null);
+  const selectedAuctionIdRef = useRef(selectedAuctionId);
+  const { data, isLoading } = useQuery({
+    queryKey: ['superadmin-auctions', page, pageSize, statusFilter],
+    queryFn: async () => {
+      const res = await api.get('/api/v1/superadmin/auctions', {
+        params: { page, limit: pageSize, status: statusFilter || undefined },
+>>>>>>> Stashed changes
       });
       return res.data;
     },
@@ -70,6 +84,24 @@ export const AuctionsPage = () => {
     refetchInterval: 4000,
   });
 
+<<<<<<< Updated upstream
+=======
+  // 1-second ticker so the countdown runs live in the room header and in the table
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Server-clock based remaining time: started_at + duration. Never restarts.
+  const getRemainingSeconds = (auction) => {
+    if (!auction || auction.status !== 'LIVE' || !auction.started_at)
+      return null;
+    const endsAt = new Date(auction.started_at).getTime() + Number(auction.duration_seconds || 300) * 1000;
+    return Math.max(0, Math.ceil((endsAt - nowMs) / 1000));
+  };
+  const formatClock = (secs) => `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+
+>>>>>>> Stashed changes
   const handleManualRefresh = async () => {
     setIsManualRefreshing(true);
     await Promise.all([
@@ -131,6 +163,19 @@ export const AuctionsPage = () => {
     },
   });
 
+<<<<<<< Updated upstream
+=======
+  useEffect(() => {
+    const live = data?.data?.filter((a) => a.status === 'LIVE') || [];
+    const overdue = live.some((a) => getRemainingSeconds(a) === 0);
+    if (overdue) {
+      queryClient.invalidateQueries({ queryKey: ['superadmin-auctions'] });
+      if (selectedAuctionId)
+        queryClient.invalidateQueries({ queryKey: ['superadmin-auction-bids', selectedAuctionId] });
+    }
+  }, [nowMs]);
+
+>>>>>>> Stashed changes
   // Socket.IO persistent connection for live auction room and real-time dashboard updates
   useEffect(() => {
     const socketUrl = import.meta.env.DEV
@@ -152,14 +197,26 @@ export const AuctionsPage = () => {
               (b.bidAt === bidData.bidAt || Math.abs(new Date(b.bidAt).getTime() - new Date(bidData.bidAt || Date.now()).getTime()) < 2000)
           );
           if (exists) return prev;
+<<<<<<< Updated upstream
           return [
+=======
+          const merged = [
+>>>>>>> Stashed changes
             {
               ticketNumber: bidData.ticketNumber,
               bidPct: bidData.bidPct,
               bidAt: bidData.bidAt || new Date().toISOString(),
+<<<<<<< Updated upstream
             },
             ...prev,
           ];
+=======
+              bidderName: bidData.bidderName || null,
+            },
+            ...prev,
+          ];
+          return merged.sort((x, y) => Number(y.bidPct) - Number(x.bidPct));
+>>>>>>> Stashed changes
         });
       }
       // Real-time table and bids query refetch without page refresh
@@ -239,7 +296,11 @@ export const AuctionsPage = () => {
   useEffect(() => {
     const rawBids = bidsData?.bids || bidsData?.data?.bids;
     if (Array.isArray(rawBids)) {
+<<<<<<< Updated upstream
       setLiveBids(rawBids.map((b) => ({
+=======
+      setLiveBids([...rawBids].sort((x, y) => Number(y.bid_pct) - Number(x.bid_pct)).map((b) => ({
+>>>>>>> Stashed changes
         ticketNumber: b.ticket_number,
         bidPct: Number(b.bid_pct),
         bidAt: b.bid_at || b.created_at || new Date().toISOString(),
@@ -327,6 +388,14 @@ export const AuctionsPage = () => {
           <span className="font-semibold text-slate-800 dark:text-slate-200 block">
             ⏱ {item.duration_seconds ? `${Math.round(item.duration_seconds / 60)} min` : '5 min'}
           </span>
+<<<<<<< Updated upstream
+=======
+          {item.status === 'LIVE' && getRemainingSeconds(item) !== null && (
+            <span className={`text-[11px] font-black block ${getRemainingSeconds(item) <= 30 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              ⏳ {formatClock(getRemainingSeconds(item))} left
+            </span>
+          )}
+>>>>>>> Stashed changes
           <span className="text-[11px] text-slate-500 block">
             {item.status === 'LIVE' && item.started_at
               ? `Started: ${new Date(item.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
@@ -358,6 +427,7 @@ export const AuctionsPage = () => {
       accessorKey: 'winning_bid_pct',
       cell: (item) => (
         <span className="font-bold text-gold-500">
+<<<<<<< Updated upstream
           {item.winning_bid_pct
             ? `${item.winning_bid_pct}%`
             : item.status === 'LIVE'
@@ -365,6 +435,17 @@ export const AuctionsPage = () => {
               : item.status === 'SCHEDULED'
                 ? 'Scheduled'
                 : 'In Progress'}
+=======
+          {item.status === 'CANCELLED'
+            ? 'Cancelled · No bids'
+            : item.winning_bid_pct
+              ? `${item.winning_bid_pct}%`
+              : item.status === 'LIVE'
+                ? 'Waiting for bids'
+                : item.status === 'SCHEDULED'
+                  ? 'Scheduled'
+                  : 'In Progress'}
+>>>>>>> Stashed changes
         </span>
       ),
     },
@@ -397,7 +478,11 @@ export const AuctionsPage = () => {
             <AlertOctagon className="w-3 h-3 fill-current" /> Stop Auction
           </button>
         )}
+<<<<<<< Updated upstream
         {item.status !== 'COMPLETED' && item.status !== 'LIVE' && (
+=======
+        {item.status === 'SCHEDULED' && (
+>>>>>>> Stashed changes
           <button
             onClick={() => setForceCloseTarget(item)}
             className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline px-2 py-1 rounded border border-rose-200 dark:border-rose-900 cursor-pointer"
@@ -409,7 +494,12 @@ export const AuctionsPage = () => {
     },
   ];
   const activeAuction = bidsData?.auction;
+<<<<<<< Updated upstream
   const currentLowest = liveBids.length ? liveBids[0].bidPct : activeAuction?.winning_bid_pct || 5;
+=======
+  const currentLowest = liveBids.length ? Math.max(...liveBids.map((b) => Number(b.bidPct))) : activeAuction?.winning_bid_pct || null;
+  const roomRemaining = getRemainingSeconds(activeAuction);
+>>>>>>> Stashed changes
   return (<div className="space-y-6">
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
@@ -437,7 +527,11 @@ export const AuctionsPage = () => {
     </div>
 
     <div className="bg-white/95 dark:bg-[#150A11]/95 border border-stone-200/90 dark:border-maroon-900/50 rounded-2xl shadow-sm p-5 backdrop-blur-md">
+<<<<<<< Updated upstream
       <FilterBar searchQuery={search} onSearchChange={setSearch} searchPlaceholder="Search by group, month or winner...">
+=======
+      <FilterBar searchQuery="" onSearchChange={() => { }} searchPlaceholder="Filter auctions...">
+>>>>>>> Stashed changes
         <select value={statusFilter} onChange={(e) => {
           setStatusFilter(e.target.value);
           setPage(1);
@@ -446,6 +540,10 @@ export const AuctionsPage = () => {
           <option value="LIVE">Live Bidding Only</option>
           <option value="SCHEDULED">Scheduled</option>
           <option value="COMPLETED">Completed</option>
+<<<<<<< Updated upstream
+=======
+          <option value="CANCELLED">Cancelled (No Bids)</option>
+>>>>>>> Stashed changes
         </select>
       </FilterBar>
 
@@ -472,11 +570,28 @@ export const AuctionsPage = () => {
           </div>
           <div>
             <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Current Leading Discount</span>
+<<<<<<< Updated upstream
             <span className="text-sm sm:text-base font-black text-gold-500 dark:text-gold-400">{currentLowest}%</span>
+=======
+            <span className="text-sm sm:text-base font-black text-gold-500 dark:text-gold-400">{currentLowest ? `${currentLowest}%` : 'No bids yet'}</span>
+>>>>>>> Stashed changes
           </div>
           <div>
             <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Room Status</span>
             <StatusBadge status={activeAuction?.status || 'SCHEDULED'} className="mt-1" />
+<<<<<<< Updated upstream
+=======
+            {roomRemaining !== null && (
+              <span className={`flex items-center gap-1 mt-1 text-sm font-black ${roomRemaining <= 30 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                <Timer className="w-4 h-4" /> {formatClock(roomRemaining)} of {Math.round(Number(activeAuction?.duration_seconds || 300) / 60)} min
+              </span>
+            )}
+            {activeAuction?.status === 'CANCELLED' && (
+              <span className="flex items-center gap-1 mt-1 text-[11px] font-bold text-rose-500">
+                <Ban className="w-3.5 h-3.5" /> Auto-cancelled: no bids placed
+              </span>
+            )}
+>>>>>>> Stashed changes
           </div>
         </div>
 
@@ -550,11 +665,19 @@ export const AuctionsPage = () => {
                   >
                     <div className="flex items-center gap-3">
                       <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#4E1327] to-[#7A1F3D] text-gold-300 flex items-center justify-center font-black text-xs shadow-xs border border-gold-400/30">
+<<<<<<< Updated upstream
                         #{b.ticketNumber}
                       </span>
                       <div>
                         <span className="font-bold text-stone-800 dark:text-stone-200 block">
                           Subscriber Ticket #{b.ticketNumber}
+=======
+                        {(b.bidderName || '?').trim().charAt(0).toUpperCase()}
+                      </span>
+                      <div>
+                        <span className="font-bold text-stone-800 dark:text-stone-200 block">
+                          {b.bidderName || 'Subscriber'}
+>>>>>>> Stashed changes
                         </span>
                         <span className="text-[10px] text-stone-400">
                           {new Date(b.bidAt).toLocaleTimeString()}
@@ -677,7 +800,11 @@ export const AuctionsPage = () => {
     />
 
     {/* Force Close Confirm Dialog with Mandatory Reason */}
+<<<<<<< Updated upstream
     <ConfirmDialog isOpen={Boolean(forceCloseTarget)} onClose={() => setForceCloseTarget(null)} title="Force Close Live Auction" message={`Are you sure you want to forcibly close the auction for ${forceCloseTarget?.group_name}? This will declare the highest current discount bidder as the winner and run the dividend distribution engine immediately.`} confirmText="Force Close Now" isDestructive requireReason reasonPlaceholder="e.g. Unresponsive bidding timer or technical failover resolution..." isLoading={forceCloseMutation.isPending} onConfirm={(reason) => {
+=======
+    <ConfirmDialog isOpen={Boolean(forceCloseTarget)} onClose={() => setForceCloseTarget(null)} title="Force Close Live Auction" message={`Are you sure you want to forcibly close the auction for ${forceCloseTarget?.group_name}? This will declare the highest current discount bidder as the winner and run the dividend distribution engine immediately. If no bids have been placed, the auction will be CANCELLED instead (no winner is declared).`} confirmText="Force Close Now" isDestructive requireReason reasonPlaceholder="e.g. Unresponsive bidding timer or technical failover resolution..." isLoading={forceCloseMutation.isPending} onConfirm={(reason) => {
+>>>>>>> Stashed changes
       if (!forceCloseTarget)
         return;
       forceCloseMutation.mutate({

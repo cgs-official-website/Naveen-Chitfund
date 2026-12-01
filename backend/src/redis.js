@@ -31,7 +31,7 @@ if (redisUrl && !redisUrl.includes('localhost')) {
         listStore.set(key, listStore.get(key).slice(start, stop + 1));
       }
     },
-    on: () => {},
+    on: () => { },
   };
 }
 
@@ -57,34 +57,30 @@ function createLiveAuctionState({ minBidPct, durationSeconds = DEFAULT_AUCTION_D
 
 function calculateAuctionTiming(liveState, dbAuction) {
   const now = Date.now();
-  const durationSeconds = Number(liveState?.durationSeconds || dbAuction?.duration_seconds || DEFAULT_AUCTION_DURATION_SECONDS);
+  const durationSeconds = Number(
+    dbAuction?.duration_seconds || liveState?.durationSeconds || DEFAULT_AUCTION_DURATION_SECONDS
+  );
 
+  // The database `started_at` is the single source of truth for the auction clock.
+  // Redis state is only a fallback (it can be re-created, so it must never restart the timer).
   let startedAtMs = null;
-  if (liveState?.startedAt) {
-    startedAtMs = Number(liveState.startedAt);
-  } else if (dbAuction?.started_at) {
+  if (dbAuction?.started_at) {
     startedAtMs = new Date(dbAuction.started_at).getTime();
-  } else if (dbAuction?.scheduled_at && dbAuction.status === 'LIVE') {
-    startedAtMs = new Date(dbAuction.scheduled_at).getTime();
-  } else if (dbAuction?.created_at && dbAuction.status === 'LIVE') {
-    startedAtMs = new Date(dbAuction.created_at).getTime();
+  } else if (liveState?.startedAt) {
+    startedAtMs = Number(liveState.startedAt);
   }
 
   let remainingSeconds = 0;
   let elapsedSeconds = 0;
 
-  if (startedAtMs && dbAuction?.status === 'LIVE') {
-    elapsedSeconds = Math.max(0, Math.floor((now - startedAtMs) / 1000));
-    // If the auction was started earlier than duration but is still LIVE in DB,
-    // ensure subscribers have an active timer window to bid rather than displaying 0s
-    if (elapsedSeconds < durationSeconds) {
-      remainingSeconds = durationSeconds - elapsedSeconds;
+  if (dbAuction?.status === 'LIVE') {
+    if (startedAtMs && !Number.isNaN(startedAtMs)) {
+      elapsedSeconds = Math.max(0, Math.floor((now - startedAtMs) / 1000));
+      // Hard stop: once the fixed duration is over there is NO extension / overtime window.
+      remainingSeconds = Math.max(0, durationSeconds - elapsedSeconds);
     } else {
-      // Overtime / final call: Keep active 60s window or 0 if truly terminating
-      remainingSeconds = Math.max(0, 60 - ((now - (liveState?.updatedAt || now)) / 1000));
+      remainingSeconds = durationSeconds;
     }
-  } else if (dbAuction?.status === 'LIVE') {
-    remainingSeconds = durationSeconds;
   }
 
   let startsInSeconds = null;
@@ -93,8 +89,11 @@ function calculateAuctionTiming(liveState, dbAuction) {
     startsInSeconds = Math.max(0, Math.floor((schedMs - now) / 1000));
   }
 
+  const endsAtMs = startedAtMs ? startedAtMs + durationSeconds * 1000 : null;
+
   return {
     startedAt: startedAtMs ? new Date(startedAtMs).toISOString() : null,
+    endsAt: endsAtMs ? new Date(endsAtMs).toISOString() : null,
     durationSeconds,
     elapsedSeconds,
     remainingSeconds: Math.round(remainingSeconds),

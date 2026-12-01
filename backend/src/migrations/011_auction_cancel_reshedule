@@ -1,0 +1,20 @@
+-- Migration 011: allow re-scheduling a month whose auction was CANCELLED (no bids).
+-- The old UNIQUE (chit_group_id, month_number) would block creating a fresh round, so replace it
+-- with a partial unique index that ignores CANCELLED rounds.
+DO $$
+DECLARE
+  con RECORD;
+BEGIN
+  FOR con IN
+    SELECT conname FROM pg_constraint
+    WHERE conrelid = 'chit_auctions'::regclass
+      AND contype = 'u'
+      AND pg_get_constraintdef(oid) ILIKE '%chit_group_id%month_number%'
+  LOOP
+    EXECUTE format('ALTER TABLE chit_auctions DROP CONSTRAINT %I', con.conname);
+  END LOOP;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_chit_auctions_group_month_active
+  ON chit_auctions (chit_group_id, month_number)
+  WHERE status <> 'CANCELLED';
