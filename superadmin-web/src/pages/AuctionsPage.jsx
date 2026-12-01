@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { Eye, AlertOctagon, Plus, Play, Gavel, Check, XCircle, UserCheck, Users, RefreshCw, Timer, Ban } from 'lucide-react';
@@ -71,6 +71,7 @@ export const AuctionsPage = () => {
     refetchInterval: 4000,
   });
 
+<<<<<<< Updated upstream
   // 1-second ticker so the countdown runs live in the room header and in the table
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -162,6 +163,34 @@ export const AuctionsPage = () => {
       : (import.meta.env.VITE_API_URL || 'https://naveen-chitfund-production.up.railway.app');
     const socket = io(socketUrl, {
       transports: ['websocket', 'polling'],
+=======
+    const ticketNameMap = useMemo(() => {
+      const map = {};
+      (ticketsData?.data || []).forEach((t) => {
+        map[String(t.ticket_number)] = t.full_name;
+      });
+      return map;
+    }, [ticketsData]);
+
+    const handleManualRefresh = async () => {
+        setIsManualRefreshing(true);
+        await Promise.all([
+            refetchBids(),
+            refetchTickets(),
+            queryClient.invalidateQueries({ queryKey: ['superadmin-auctions'] }),
+        ]);
+        setTimeout(() => setIsManualRefreshing(false), 400);
+    };
+    const revokeMutation = useMutation({
+        mutationFn: async ({ ticketId, reason }) => {
+            const res = await api.post(`/api/v1/superadmin/auctions/${selectedAuctionId}/tickets/${ticketId}/revoke`, { reason });
+            return res.data;
+        },
+        onSuccess: () => {
+            refetchTickets();
+            setRevokeTarget(null);
+        },
+>>>>>>> Stashed changes
     });
     socketRef.current = socket;
 
@@ -317,6 +346,7 @@ export const AuctionsPage = () => {
     },
   });
 
+<<<<<<< Updated upstream
   // Start Live Auction Mutation
   const startAuctionMutation = useMutation({
     mutationFn: async (id) => {
@@ -364,6 +394,173 @@ export const AuctionsPage = () => {
               : item.scheduled_at
                 ? `Sched: ${new Date(item.scheduled_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
                 : 'On Demand'}
+=======
+    // Create Auction Mutation
+    const createAuctionMutation = useMutation({
+        mutationFn: async (payload) => {
+            const res = await api.post('/api/v1/superadmin/auctions', payload);
+            return res.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['superadmin-auctions'] });
+            setIsCreateModalOpen(false);
+            setNewAuctionGroupId('');
+            setNewAuctionMonth(1);
+            setNewAuctionDurationMinutes(5);
+            setNewAuctionScheduledAt('');
+            setNewAuctionStartNow(false);
+            setCreateError('');
+        },
+        onError: (err) => {
+            setCreateError(err.response?.data?.error || err.message || 'Failed to create auction');
+        },
+    });
+
+    // Start Live Auction Mutation
+    const startAuctionMutation = useMutation({
+        mutationFn: async (id) => {
+            const res = await api.post(`/api/v1/superadmin/auctions/${id}/start`);
+            return res.data;
+        },
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ['superadmin-auctions'] });
+        },
+    });
+    const columns = [
+        {
+            header: 'Chit Group & Month',
+            accessorKey: 'group_name',
+            cell: (item) => (<div>
+          <span className="font-bold text-slate-900 dark:text-slate-100 block">{item.group_name}</span>
+          <span className="text-xs text-slate-500">Month #{item.month_number} Reverse Auction</span>
+        </div>),
+        },
+        {
+            header: 'Chit Amount',
+            accessorKey: 'chit_amount',
+            cell: (item) => <CurrencyText amount={item.chit_amount} className="font-bold"/>,
+        },
+        {
+            header: 'Status',
+            accessorKey: 'status',
+            cell: (item) => <StatusBadge status={item.status}/>,
+        },
+        {
+            header: 'Duration & Timing',
+            cell: (item) => (
+                <div className="text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 block">
+                        ⏱ {item.duration_seconds ? `${Math.round(item.duration_seconds / 60)} min` : '5 min'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 block">
+                        {item.status === 'LIVE' && item.started_at
+                            ? `Started: ${new Date(item.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                            : item.scheduled_at
+                            ? `Sched: ${new Date(item.scheduled_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                            : 'On Demand'}
+                    </span>
+                </div>
+            ),
+        },
+        {
+            header: 'Tokens / Access',
+            cell: (item) => (
+                <div className="flex flex-col gap-1" onClick={(e) => { e.stopPropagation(); setSelectedAuctionId(item.id); setModalTab('tickets'); }}>
+                    {item.pending_tickets_count > 0 ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700 cursor-pointer animate-pulse hover:bg-amber-200">
+                            <Users className="w-3 h-3" /> {item.pending_tickets_count} Pending Review
+                        </span>
+                    ) : (
+                        <span className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1">
+                            <Check className="w-3 h-3 text-emerald-500" /> {item.active_tickets_count || 0} Approved
+                        </span>
+                    )}
+                </div>
+            ),
+        },
+        {
+            header: 'Winning / Leading Discount',
+            accessorKey: 'winning_bid_pct',
+            cell: (item) => (
+                <span className="font-bold text-gold-500">
+                    {item.winning_bid_pct
+                        ? `${item.winning_bid_pct}%`
+                        : item.status === 'LIVE'
+                        ? 'Waiting for bids'
+                        : item.status === 'SCHEDULED'
+                        ? 'Scheduled'
+                        : item.status === 'NO_BIDS'
+                        ? 'No bids'
+                        : 'In Progress'}
+                </span>
+            ),
+        },
+        {
+            header: 'Winner / Leading Ticket',
+            cell: (item) => (
+                <span className="text-xs text-slate-700 dark:text-slate-300">
+                    {item.winner_name ? `${item.winner_name} (#${item.winner_ticket_number})` : '-'}
+                </span>
+            ),
+        },
+        {
+            header: 'Actions',
+            cell: (item) => (<div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          {item.status === 'SCHEDULED' && (
+            <button
+              onClick={() => startAuctionMutation.mutate(item.id)}
+              disabled={startAuctionMutation.isPending}
+              className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 px-2 py-1 rounded border border-emerald-300 dark:border-emerald-800 flex items-center gap-1 cursor-pointer transition shadow-xs"
+            >
+              <Play className="w-3 h-3 fill-current" /> Start Live
+            </button>
+          )}
+          {item.status === 'LIVE' && (
+            <button
+              onClick={() => setForceCloseTarget(item)}
+              className="text-xs font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 px-2 py-1 rounded border border-rose-300 dark:border-rose-800 flex items-center gap-1 cursor-pointer transition shadow-xs"
+              title="Stop auction before duration expires and declare current leading bidder winner"
+            >
+              <AlertOctagon className="w-3 h-3 fill-current" /> Stop Auction
+            </button>
+          )}
+          {item.status !== 'COMPLETED' && item.status !== 'LIVE' && item.status !== 'NO_BIDS' && item.status !== 'CANCELLED' && (
+            <button
+              onClick={() => setForceCloseTarget(item)}
+              className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline px-2 py-1 rounded border border-rose-200 dark:border-rose-900 cursor-pointer"
+            >
+              Close
+            </button>
+          )}
+        </div>),
+        },
+    ];
+    const activeAuction = bidsData?.auction;
+    const hasBids = liveBids.length > 0 || Boolean(activeAuction?.winning_bid_pct);
+    const currentLowest = liveBids.length ? liveBids[0].bidPct : activeAuction?.winning_bid_pct;
+    return (<div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-black text-stone-900 dark:text-white tracking-tight">
+            Live Reverse Auctions Terminal
+          </h1>
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+            Real-time oversight of subscriber bidding rooms, 40% statutory caps, and dividend allocation.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setIsCreateModalOpen(true);
+              setCreateError('');
+            }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gold-500 hover:bg-gold-400 text-stone-950 transition cursor-pointer shadow-sm"
+          >
+            <Plus className="w-4 h-4 stroke-[2.5]" /> Create Auction
+          </button>
+          <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+            40% Statutory Cap
+>>>>>>> Stashed changes
           </span>
         </div>
       ),
@@ -476,6 +673,7 @@ export const AuctionsPage = () => {
           setStatusFilter(e.target.value);
           setPage(1);
         }} className="text-xs py-2 px-3 bg-stone-50 dark:bg-[#1C0D18] border border-stone-200 dark:border-maroon-800/60 rounded-xl text-stone-800 dark:text-stone-200 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500">
+<<<<<<< Updated upstream
           <option value="">All Statuses</option>
           <option value="LIVE">Live Bidding Only</option>
           <option value="SCHEDULED">Scheduled</option>
@@ -483,6 +681,15 @@ export const AuctionsPage = () => {
           <option value="CANCELLED">Cancelled (No Bids)</option>
         </select>
       </FilterBar>
+=======
+            <option value="">All Statuses</option>
+            <option value="LIVE">Live Bidding Only</option>
+            <option value="SCHEDULED">Scheduled</option>
+            <option value="COMPLETED">Completed</option>
+            <option value="NO_BIDS">No Bids</option>
+          </select>
+        </FilterBar>
+>>>>>>> Stashed changes
 
       <DataTable columns={columns} data={data?.data || []} isLoading={isLoading} onRowClick={(item) => setSelectedAuctionId(item.id)} emptyTitle="No Auctions Found" />
 
@@ -496,6 +703,7 @@ export const AuctionsPage = () => {
       />
     </div>
 
+<<<<<<< Updated upstream
     {/* Live Auction Monitor Modal */}
     <Modal isOpen={Boolean(selectedAuctionId)} onClose={() => setSelectedAuctionId(null)} title={activeAuction?.group_name ? `Reverse Auction Room: ${activeAuction.group_name}` : 'Live Auction Room'} maxWidth="2xl">
       <div className="space-y-6">
@@ -504,6 +712,25 @@ export const AuctionsPage = () => {
           <div>
             <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Chit Value</span>
             <CurrencyText amount={activeAuction?.chit_amount} className="text-sm sm:text-base font-black text-stone-900 dark:text-stone-100" />
+=======
+      {/* Live Auction Monitor Modal */}
+      <Modal isOpen={Boolean(selectedAuctionId)} onClose={() => setSelectedAuctionId(null)} title={activeAuction?.group_name ? `Reverse Auction Room: ${activeAuction.group_name}` : 'Live Auction Room'} maxWidth="2xl">
+        <div className="space-y-6">
+          {/* Room Header Info */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-stone-50 via-amber-50/20 to-stone-50 dark:from-[#1A0B14] dark:via-[#260E1E] dark:to-[#1A0B14] border border-stone-200/90 dark:border-maroon-800/60 grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 text-xs shadow-xs">
+            <div>
+              <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Chit Value</span>
+              <CurrencyText amount={activeAuction?.chit_amount} className="text-sm sm:text-base font-black text-stone-900 dark:text-stone-100"/>
+            </div> 
+            <div>
+              <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Current Leading Discount</span>
+              <span className="text-sm sm:text-base font-black text-gold-500 dark:text-gold-400">{hasBids ? `${currentLowest}%` : 'No bids yet'}</span>
+            </div>
+            <div>
+              <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Room Status</span>
+              <StatusBadge status={activeAuction?.status || 'SCHEDULED'} className="mt-1"/>
+            </div>
+>>>>>>> Stashed changes
           </div>
           <div>
             <span className="text-stone-400 block font-bold text-[10px] sm:text-[11px] uppercase tracking-wider">Current Leading Discount</span>
@@ -561,6 +788,7 @@ export const AuctionsPage = () => {
           </button>
         </div>
 
+<<<<<<< Updated upstream
         {modalTab === 'bids' ? (
           <>
             {/* Live Feed Header */}
@@ -583,6 +811,61 @@ export const AuctionsPage = () => {
               {liveBids.length === 0 ? (
                 <div className="p-8 text-center text-xs text-stone-400 border border-dashed border-stone-200 dark:border-maroon-900/50 rounded-2xl">
                   Waiting for subscriber bids...
+=======
+              {/* Live Feed Stream */}
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {liveBids.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-stone-400 border border-dashed border-stone-200 dark:border-maroon-900/50 rounded-2xl">
+                    {activeAuction?.status === 'NO_BIDS' ? 'No bids were placed in this auction.' : 'Waiting for subscriber bids...'}
+                  </div>
+                ) : (
+                  liveBids.map((b, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-3.5 rounded-2xl border flex items-center justify-between text-xs transition duration-200 ${
+                        idx === 0
+                          ? 'bg-gradient-to-r from-gold-500/10 via-amber-500/10 to-gold-500/5 border-gold-500/50 ring-1 ring-gold-400/20 shadow-sm'
+                          : 'bg-white/80 dark:bg-[#160B12] border-stone-200/70 dark:border-maroon-900/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#4E1327] to-[#7A1F3D] text-gold-300 flex items-center justify-center font-black text-xs shadow-xs border border-gold-400/30">
+                          #{b.ticketNumber}
+                        </span>
+                        <div>
+                          <span className="font-bold text-stone-800 dark:text-stone-200 block">
+                            {b.bidderName || ticketNameMap[String(b.ticketNumber)] || 'Subscriber'}
+                          </span>
+                          <span className="text-[10px] text-stone-400">
+                            {new Date(b.bidAt).toLocaleTimeString()}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-black text-base text-gold-600 dark:text-gold-400 block">
+                          {b.bidPct}%
+                        </span>
+                        <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                          Discount Offered
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+            /* Participation Tickets View */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-black text-stone-900 dark:text-stone-100 uppercase tracking-wider">
+                    Applicant & Ticket Authorizations ({ticketsData?.data?.length || 0})
+                  </h4>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Capacity Limit: {ticketsData?.data?.filter((t) => t.status === 'ACTIVE').length || 0} / {activeAuction?.max_participants || 20} Active Bidders Allowed
+                  </span>
+>>>>>>> Stashed changes
                 </div>
               ) : (
                 liveBids.map((b, idx) => (
@@ -761,7 +1044,31 @@ export const AuctionsPage = () => {
             maxParticipants: Number(newAuctionMaxParticipants),
           });
         }}
+<<<<<<< Updated upstream
         className="space-y-4"
+=======
+      />
+
+      {/* Force Close Confirm Dialog with Mandatory Reason */}
+      <ConfirmDialog isOpen={Boolean(forceCloseTarget)} onClose={() => setForceCloseTarget(null)} title="Force Close Live Auction" message={`Are you sure you want to forcibly close the auction for ${forceCloseTarget?.group_name}? This will declare the highest current discount bidder as the winner and run the dividend distribution engine immediately. If there are no bids, the auction closes with no winner.`} confirmText="Force Close Now" isDestructive requireReason reasonPlaceholder="e.g. Unresponsive bidding timer or technical failover resolution..." isLoading={forceCloseMutation.isPending} onConfirm={(reason) => {
+            if (!forceCloseTarget)
+                return;
+            forceCloseMutation.mutate({
+                id: forceCloseTarget.id,
+                reason,
+            });
+        }}/>
+
+      {/* Create Auction Modal */}
+      <Modal
+        isOpen={isCreateModalOpen}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setCreateError('');
+        }}
+        title="Create / Schedule New Auction Round"
+        maxWidth="md"
+>>>>>>> Stashed changes
       >
         {createError && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-semibold">

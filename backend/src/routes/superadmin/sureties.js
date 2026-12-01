@@ -276,7 +276,7 @@ router.post(
       // 1. Transition subscriber status from SB to PS (Prized Subscriber)
       await client.query(
         `UPDATE subscriptions
-         SET subscriber_status = 'PS', updated_at = now()
+         SET subscriber_status = 'PS'
          WHERE id = $1`,
         [s.sub_id]
       );

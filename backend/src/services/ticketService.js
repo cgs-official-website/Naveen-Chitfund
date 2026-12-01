@@ -144,7 +144,7 @@ export async function applyForAuctionTicket(client, auctionId, userId, ipAddress
   // Validate member eligibility
   const { auction, subscription } = await checkMemberEligibility(client, auctionId, userId);
 
-  if (auction.status === 'COMPLETED' || auction.status === 'CANCELLED') {
+  if (['COMPLETED', 'CANCELLED', 'NO_BIDS'].includes(auction.status)) {
     throw new ApiError(400, 'Cannot apply for closed or cancelled auctions');
   }
 
@@ -273,7 +273,7 @@ export async function claimOrGetTicket(client, auctionId, userId, ipAddress = nu
   // Validate eligibility before issue
   const { auction, subscription } = await checkMemberEligibility(client, auctionId, userId);
 
-  if (auction.status === 'COMPLETED' || auction.status === 'CANCELLED') {
+  if (['COMPLETED', 'CANCELLED', 'NO_BIDS'].includes(auction.status)) {
     throw new ApiError(400, 'Cannot issue tickets for closed or cancelled auctions');
   }
 
@@ -358,7 +358,7 @@ export async function expireAuctionTickets(client, auctionId, winningSubscriptio
   const expireRes = await client.query(
     `UPDATE auction_tickets
      SET status = 'EXPIRED', expired_at = now()
-     WHERE auction_id = $1 AND status IN ('ISSUED', 'ACTIVE')
+     WHERE auction_id = $1 AND status IN ('ISSUED', 'ACTIVE', 'APPLIED', 'PENDING')
      RETURNING id, ticket_code, user_id`,
     [auctionId]
   );
