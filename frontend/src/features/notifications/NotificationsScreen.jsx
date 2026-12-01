@@ -219,7 +219,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 18,
-    paddingBottom: 40,
+    paddingBottom: 140, // Clearance for floating tab bar
   },
   header: {
     marginBottom: 16,

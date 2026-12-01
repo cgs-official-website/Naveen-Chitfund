@@ -47,6 +47,7 @@ export const PaymentsScreen = () => {
   const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [autoDebitActive, setAutoDebitActive] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [payingId, setPayingId] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [lastPaidAmount, setLastPaidAmount] = useState(0);
 
@@ -61,13 +62,15 @@ export const PaymentsScreen = () => {
     setRefreshing(false);
   }, [fetchPaymentHistory, fetchActiveChits]);
 
-  const dueChit = activeChits.find(
+  // Every group that still has unpaid installments (not just the latest one)
+  const dueChits = activeChits.filter(
     (c) => c.installments_paid < c.total_installments
-  ) || activeChits[0];
+  );
 
-  const handlePayNow = async () => {
+  const handlePayNow = async (dueChit) => {
     if (!dueChit || paying) return;
     setPaying(true);
+    setPayingId(dueChit.id);
     try {
       const amountToPay = dueChit.installment_amount;
       const res = await makePayment(dueChit.id, amountToPay);
@@ -81,6 +84,7 @@ export const PaymentsScreen = () => {
       Alert.alert('Error', 'An unexpected error occurred.');
     } finally {
       setPaying(false);
+      setPayingId(null);
     }
   };
 
@@ -144,7 +148,7 @@ export const PaymentsScreen = () => {
       </View>
 
       {/* ── Current Due Section ── */}
-      {dueChit ? (
+      {dueChits.length > 0 ? (
         <>
           {/* Statutory Grace Period Notice */}
           <View style={[styles.graceBanner, { backgroundColor: 'rgba(212, 175, 55, 0.12)', borderColor: 'rgba(212, 175, 55, 0.35)' }]}>
@@ -164,58 +168,60 @@ export const PaymentsScreen = () => {
           </View>
 
           {/* Luxury Current Due Card */}
-          <Card variant="goldAccent" style={styles.dueCard}>
-            <View style={styles.dueTopRow}>
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700', fontSize: 11 }]}>
-                    CURRENT INSTALLMENT DUE
+          {dueChits.map((dueChit) => (
+            <Card key={dueChit.id} variant="goldAccent" style={styles.dueCard}>
+              <View style={styles.dueTopRow}>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                    <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700', fontSize: 11 }]}>
+                      CURRENT INSTALLMENT DUE
+                    </Text>
+                  </View>
+                  <Text style={[typography.displayLarge, { color: theme.text.primary, marginTop: 4, fontSize: 28 }]}>
+                    ₹{Number(dueChit.installment_amount).toLocaleString('en-IN')}
+                  </Text>
+                  <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 4, fontSize: 12 }]}>
+                    {dueChit.chit_group_name} · Month {dueChit.installments_paid + 1} of {dueChit.total_installments}
                   </Text>
                 </View>
-                <Text style={[typography.displayLarge, { color: theme.text.primary, marginTop: 4, fontSize: 28 }]}>
-                  ₹{Number(dueChit.installment_amount).toLocaleString('en-IN')}
-                </Text>
-                <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 4, fontSize: 12 }]}>
-                  {dueChit.chit_group_name} · Month {dueChit.installments_paid + 1} of {dueChit.total_installments}
-                </Text>
+                <View style={[styles.dueTag, { backgroundColor: 'rgba(212, 175, 55, 0.15)', borderColor: 'rgba(212, 175, 55, 0.4)' }]}>
+                  <Clock size={12} color="#D4AF37" />
+                  <Text style={styles.dueTagText}>
+                    Due {dueChit.next_due_date}
+                  </Text>
+                </View>
               </View>
-              <View style={[styles.dueTag, { backgroundColor: 'rgba(212, 175, 55, 0.15)', borderColor: 'rgba(212, 175, 55, 0.4)' }]}>
-                <Clock size={12} color="#D4AF37" />
-                <Text style={styles.dueTagText}>
-                  Due {dueChit.next_due_date}
-                </Text>
-              </View>
-            </View>
 
-            <View style={styles.dueProgressRow}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-                <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>Scheme Progress</Text>
-                <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '600', fontSize: 10.5 }]}>
-                  {dueChit.installments_paid} / {dueChit.total_installments} Months
-                </Text>
+              <View style={styles.dueProgressRow}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>Scheme Progress</Text>
+                  <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '600', fontSize: 10.5 }]}>
+                    {dueChit.installments_paid} / {dueChit.total_installments} Months
+                  </Text>
+                </View>
+                <View style={[styles.progressTrack, { backgroundColor: theme.surface.border }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        backgroundColor: theme.gold.accent,
+                        width: `${(dueChit.installments_paid / dueChit.total_installments) * 100}%`,
+                      },
+                    ]}
+                  />
+                </View>
               </View>
-              <View style={[styles.progressTrack, { backgroundColor: theme.surface.border }]}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    {
-                      backgroundColor: theme.gold.accent,
-                      width: `${(dueChit.installments_paid / dueChit.total_installments) * 100}%`,
-                    },
-                  ]}
-                />
-              </View>
-            </View>
 
-            <Button
-              title={paying ? 'Processing Payment...' : `Pay ₹${Number(dueChit.installment_amount).toLocaleString('en-IN')} via UPI`}
-              variant="primary"
-              disabled={paying}
-              icon={paying ? <ActivityIndicator size="small" color="#FFF" /> : <CreditCard size={18} color="#FFF" />}
-              onPress={handlePayNow}
-              style={{ marginTop: 16 }}
-            />
-          </Card>
+              <Button
+                title={payingId === dueChit.id ? 'Processing Payment...' : `Pay ₹${Number(dueChit.installment_amount).toLocaleString('en-IN')} via UPI`}
+                variant="primary"
+                disabled={paying}
+                icon={payingId === dueChit.id ? <ActivityIndicator size="small" color="#FFF" /> : <CreditCard size={18} color="#FFF" />}
+                onPress={() => handlePayNow(dueChit)}
+                style={{ marginTop: 16 }}
+              />
+            </Card>
+          ))}
         </>
       ) : (
         <Card style={styles.emptyCard}>
@@ -310,16 +316,16 @@ export const PaymentsScreen = () => {
           const monthNum = item.month_number || item.month || 1;
           const dateFormatted = item.created_at
             ? new Date(item.created_at).toLocaleDateString('en-IN', {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric',
-              })
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            })
             : item.date || 'Recent';
           const payMethod = item.razorpay_payment_id?.startsWith('sim_')
             ? 'Instant UPI'
             : item.razorpay_payment_id
-            ? 'Razorpay UPI'
-            : 'UPI';
+              ? 'Razorpay UPI'
+              : 'UPI';
 
           return (
             <Card key={item.id} style={styles.historyCard}>
@@ -345,14 +351,14 @@ export const PaymentsScreen = () => {
                           item.status === 'SUCCESS'
                             ? 'rgba(74, 222, 128, 0.15)'
                             : item.status === 'FAILED'
-                            ? theme.semantic.errorBg
-                            : theme.semantic.warningBg,
+                              ? theme.semantic.errorBg
+                              : theme.semantic.warningBg,
                         borderColor:
                           item.status === 'SUCCESS'
                             ? 'rgba(74, 222, 128, 0.4)'
                             : item.status === 'FAILED'
-                            ? theme.semantic.error
-                            : theme.semantic.warning,
+                              ? theme.semantic.error
+                              : theme.semantic.warning,
                       },
                     ]}
                   >
@@ -362,8 +368,8 @@ export const PaymentsScreen = () => {
                         item.status === 'SUCCESS'
                           ? '#16A34A'
                           : item.status === 'FAILED'
-                          ? theme.semantic.error
-                          : theme.semantic.warning
+                            ? theme.semantic.error
+                            : theme.semantic.warning
                       }
                     />
                     <Text
@@ -374,8 +380,8 @@ export const PaymentsScreen = () => {
                             item.status === 'SUCCESS'
                               ? '#16A34A'
                               : item.status === 'FAILED'
-                              ? theme.semantic.error
-                              : theme.semantic.warning,
+                                ? theme.semantic.error
+                                : theme.semantic.warning,
                           fontWeight: '700',
                           marginLeft: 4,
                           fontSize: 10.5,
@@ -415,7 +421,7 @@ export const PaymentsScreen = () => {
                 Payment Successful!
               </Text>
               <Text style={[typography.bodyMedium, { color: theme.text.secondary, textAlign: 'center', marginTop: 6, lineHeight: 20 }]}>
-                ₹{Number(lastPaidAmount || dueChit?.installment_amount || 0).toLocaleString('en-IN')} received. Official e-Receipt generated and recorded in double-entry ledger.
+                ₹{Number(lastPaidAmount || 0).toLocaleString('en-IN')} received. Official e-Receipt generated and recorded in double-entry ledger.
               </Text>
               <Button
                 title="Done"
@@ -484,7 +490,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 16,
-    paddingBottom: 100, // Clearance for floating tab bar
+    paddingBottom: 140, // Clearance for floating tab bar
   },
 
   // ── Hero Banner ──

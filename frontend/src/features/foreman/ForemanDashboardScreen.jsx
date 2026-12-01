@@ -761,8 +761,8 @@ export const ForemanDashboardScreen = () => {
                           entry.entry_type === 'DIVIDEND'
                             ? theme.semantic.successBg
                             : entry.entry_type === 'COMMISSION'
-                            ? theme.gold.accent + '25'
-                            : theme.semantic.infoBg,
+                              ? theme.gold.accent + '25'
+                              : theme.semantic.infoBg,
                         marginLeft: 8,
                       },
                     ]}
@@ -775,8 +775,8 @@ export const ForemanDashboardScreen = () => {
                             entry.entry_type === 'DIVIDEND'
                               ? theme.semantic.success
                               : entry.entry_type === 'COMMISSION'
-                              ? theme.maroon.primary
-                              : theme.semantic.info,
+                                ? theme.maroon.primary
+                                : theme.semantic.info,
                           fontSize: 10,
                           fontWeight: '700',
                         },
@@ -1005,7 +1005,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 18,
-    paddingBottom: 40,
+    paddingBottom: 140, // Clearance for floating tab bar
   },
   header: {
     marginBottom: 16,

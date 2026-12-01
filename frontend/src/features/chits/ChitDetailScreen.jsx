@@ -13,6 +13,7 @@ import { Button } from '../../core/components/Button';
 import { Alert } from '../../core/components/CustomAlertModal';
 import { TransparencyBadge } from '../../core/components/TransparencyBadge';
 import { useAppStore } from '../../store/useAppStore';
+import { apiClient } from '../../core/networking/apiClient';
 import {
   ArrowLeft,
   FileCheck,
@@ -20,6 +21,20 @@ import {
   Download,
   Info,
 } from 'lucide-react-native';
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// First auction date + N months, keeping the same day-of-month (clamped, e.g. 31 Jan -> 28 Feb)
+const addMonthsKeepDay = (baseDate, monthsToAdd) => {
+  const day = baseDate.getDate();
+  const target = new Date(baseDate.getFullYear(), baseDate.getMonth() + monthsToAdd, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(day, lastDay));
+  return target;
+};
+
+const formatDueDate = (d) =>
+  `${String(d.getDate()).padStart(2, '0')} ${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
 
 export const ChitDetailScreen = ({
   groupId,
@@ -49,6 +64,37 @@ export const ChitDetailScreen = ({
       fetchChitGroupDetails(groupId);
     }
   }, [groupId, fetchChitGroupDetails]);
+
+  // First auction (earliest month) drives all installment due dates
+  const [firstAuction, setFirstAuction] = useState(null); // { date: Date, month: number }
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadFirstAuction = async () => {
+      try {
+        const res = await apiClient.get(`/chit-groups/${groupId}/auctions`, { params: { limit: 100 } });
+        const items = res.data?.data?.items || [];
+        const dated = items
+          .filter((a) => a.scheduled_at || a.started_at)
+          .sort((a, b) => a.month_number - b.month_number);
+        if (!cancelled && dated.length > 0) {
+          const a = dated[0];
+          setFirstAuction({
+            date: new Date(a.scheduled_at || a.started_at),
+            month: a.month_number,
+          });
+        } else if (!cancelled) {
+          setFirstAuction(null);
+        }
+      } catch (e) {
+        if (!cancelled) setFirstAuction(null);
+      }
+    };
+    if (groupId) loadFirstAuction();
+    return () => {
+      cancelled = true;
+    };
+  }, [groupId]);
 
   const group =
     (selectedGroupDetails && selectedGroupDetails.id === groupId ? selectedGroupDetails : null) ||
@@ -85,44 +131,44 @@ export const ChitDetailScreen = ({
   const subscribersList =
     liveSubs && liveSubs.length > 0
       ? Array.from({ length: group.duration_months }, (_, i) => {
-          const ticket = i + 1;
-          const enrolled = liveSubs.find((s) => s.ticket_number === ticket);
-          if (enrolled) {
-            const isMe = user?.id && enrolled.user_id === user.id;
-            return {
-              ticket,
-              name: isMe ? `${user?.full_name || 'You'} (Your Ticket)` : (enrolled.subscriber_name || `Subscriber #${ticket}`),
-              status: enrolled.subscriber_status || 'NPS',
-            };
-          }
-          if (mySub && mySub.ticket_number === ticket) {
-            return {
-              ticket,
-              name: `${user?.full_name || 'You'} (Your Ticket)`,
-              status: mySub.subscriber_status || 'NPS',
-            };
-          }
+        const ticket = i + 1;
+        const enrolled = liveSubs.find((s) => s.ticket_number === ticket);
+        if (enrolled) {
+          const isMe = user?.id && enrolled.user_id === user.id;
           return {
             ticket,
-            name: `Slot #${ticket} (Available)`,
-            status: 'NPS',
+            name: isMe ? `${user?.full_name || 'You'} (Your Ticket)` : (enrolled.subscriber_name || `Subscriber #${ticket}`),
+            status: enrolled.subscriber_status || 'NPS',
           };
-        })
+        }
+        if (mySub && mySub.ticket_number === ticket) {
+          return {
+            ticket,
+            name: `${user?.full_name || 'You'} (Your Ticket)`,
+            status: mySub.subscriber_status || 'NPS',
+          };
+        }
+        return {
+          ticket,
+          name: `Slot #${ticket} (Available)`,
+          status: 'NPS',
+        };
+      })
       : Array.from({ length: group.duration_months }, (_, i) => {
-          const ticket = i + 1;
-          if (mySub && mySub.ticket_number === ticket) {
-            return {
-              ticket,
-              name: `${user?.full_name || 'You'} (Your Ticket)`,
-              status: mySub.subscriber_status || 'NPS',
-            };
-          }
+        const ticket = i + 1;
+        if (mySub && mySub.ticket_number === ticket) {
           return {
             ticket,
-            name: `Slot #${ticket} (Available)`,
-            status: 'NPS',
+            name: `${user?.full_name || 'You'} (Your Ticket)`,
+            status: mySub.subscriber_status || 'NPS',
           };
-        });
+        }
+        return {
+          ticket,
+          name: `Slot #${ticket} (Available)`,
+          status: 'NPS',
+        };
+      });
 
   const baseInstallment = group.installment_amount || Math.round(Number(group.chit_amount) / Number(group.duration_months));
   const currentMonth = group.current_month || (mySub ? mySub.installments_paid + 1 : 1);
@@ -135,7 +181,9 @@ export const ChitDetailScreen = ({
 
     return {
       month,
-      dueDate: `2026-${String(((month - 1) % 12) + 1).padStart(2, '0')}-15`,
+      dueDate: firstAuction
+        ? formatDueDate(addMonthsKeepDay(firstAuction.date, month - firstAuction.month))
+        : 'Date after 1st auction is scheduled',
       amountDue,
       dividend,
       status: isPaid ? 'PAID' : isCurrent ? 'PENDING' : 'UPCOMING',
@@ -233,15 +281,15 @@ export const ChitDetailScreen = ({
                   {activeTicket?.status === 'ACTIVE'
                     ? `Bidding Permit: ${activeTicket.ticket_code}`
                     : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
-                    ? 'Bidding Permit: Approval Pending'
-                    : 'Auction Token Required'}
+                      ? 'Bidding Permit: Approval Pending'
+                      : 'Auction Token Required'}
                 </Text>
                 <Text style={{ fontSize: 9.5, color: theme.text.secondary, marginTop: 1 }}>
                   {activeTicket?.status === 'ACTIVE'
                     ? 'Approved by Superadmin for live bidding.'
                     : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
-                    ? 'Submitted to Superadmin. Unlocks upon approval.'
-                    : 'Apply now to qualify for this month’s reverse auction.'}
+                      ? 'Submitted to Superadmin. Unlocks upon approval.'
+                      : 'Apply now to qualify for this month’s reverse auction.'}
                 </Text>
               </View>
               {activeTicket?.status === 'ACTIVE' ? (
@@ -380,8 +428,8 @@ export const ChitDetailScreen = ({
                       item.status === 'PAID'
                         ? theme.semantic.successBg
                         : item.status === 'PENDING'
-                        ? theme.semantic.warningBg
-                        : theme.surface.cardSubtle,
+                          ? theme.semantic.warningBg
+                          : theme.surface.cardSubtle,
                   },
                 ]}
               >
@@ -393,8 +441,8 @@ export const ChitDetailScreen = ({
                         item.status === 'PAID'
                           ? theme.semantic.success
                           : item.status === 'PENDING'
-                          ? theme.semantic.warning
-                          : theme.text.muted,
+                            ? theme.semantic.warning
+                            : theme.text.muted,
                       fontWeight: '700',
                     },
                   ]}
@@ -589,7 +637,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 18,
-    paddingBottom: 40,
+    paddingBottom: 140, // Clearance for floating tab bar
   },
   topNav: {
     flexDirection: 'row',

@@ -117,7 +117,7 @@ export const ChitDiscoveryScreen = ({
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: theme.surface.base }]}
-      contentContainerStyle={[styles.content, { flexGrow: 1, paddingBottom: 60 }]}
+      contentContainerStyle={[styles.content, { flexGrow: 1, paddingBottom: 140 }]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -660,7 +660,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: 16,
-    paddingBottom: 100, // Clearance for floating tab bar
+    paddingBottom: 140, // Clearance for floating tab bar
   },
 
   // ── Hero Banner ──
