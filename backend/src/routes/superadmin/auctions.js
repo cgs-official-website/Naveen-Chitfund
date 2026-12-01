@@ -49,9 +49,27 @@ router.get(
     const { page, limit, offset } = getPagination(req);
     const status = req.query.status || null;
     const groupId = req.query.groupId || null;
+    const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
 
     let whereConditions = [];
     const params = [];
+
+    if (search) {
+      params.push(`%${search}%`);
+      const n = params.length;
+      // Match group name, month number ("#1", "Month 1"), status or winner name
+      whereConditions.push(`(
+        cg.name ILIKE $${n}
+        OR ca.status ILIKE $${n}
+        OR ('month #' || ca.month_number) ILIKE $${n}
+        OR ('month ' || ca.month_number) ILIKE $${n}
+        OR ca.month_number::text = btrim(trim(both '%' from $${n}), '#')
+        OR EXISTS (
+          SELECT 1 FROM subscriptions ws JOIN users wu ON wu.id = ws.user_id
+          WHERE ws.id = ca.winning_subscription_id AND wu.full_name ILIKE $${n}
+        )
+      )`);
+    }
 
     if (status) {
       params.push(status);
@@ -64,7 +82,13 @@ router.get(
 
     const whereClause = whereConditions.length ? `WHERE ${whereConditions.join(' AND ')}` : '';
 
-    const countRes = await query(`SELECT COUNT(*)::int AS total FROM chit_auctions ca ${whereClause}`, params);
+    const countRes = await query(
+      `SELECT COUNT(*)::int AS total
+       FROM chit_auctions ca
+       JOIN chit_groups cg ON cg.id = ca.chit_group_id
+       ${whereClause}`,
+      params
+    );
     const total = countRes.rows[0]?.total || 0;
 
     const dataParams = [...params, limit, offset];

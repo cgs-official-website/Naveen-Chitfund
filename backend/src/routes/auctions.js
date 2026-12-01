@@ -361,8 +361,8 @@ router.post(
       state.highestBidPct !== undefined && state.highestBidPct !== null
         ? Number(state.highestBidPct)
         : state.lowestBidPct !== undefined && state.lowestBidPct !== null
-        ? Number(state.lowestBidPct)
-        : null;
+          ? Number(state.lowestBidPct)
+          : null;
 
     if (currentDiscount !== null && Number(bidPct) <= currentDiscount) {
       throw new ApiError(

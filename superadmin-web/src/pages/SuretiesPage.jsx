@@ -8,6 +8,7 @@ import { Modal } from '../components/common/Modal';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { DataTable } from '../components/common/DataTable';
 import { FilterBar } from '../components/common/FilterBar';
+import { useSearchTerm } from '../hooks/useSearchTerm';
 import { Pagination } from '../components/common/Pagination';
 
 const PAGE_SIZE = 10;
@@ -46,7 +47,8 @@ export const SuretiesPage = () => {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('review');
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useSearchTerm();
+  useEffect(() => { setPage(1); }, [search]);
   const [selectedSuretyId, setSelectedSuretyId] = useState(null);
   const [approveTarget, setApproveTarget] = useState(null);
   const [disburseTarget, setDisburseTarget] = useState(null);
@@ -254,8 +256,8 @@ export const SuretiesPage = () => {
               key={tab.key}
               onClick={() => switchTab(tab.key)}
               className={`text-left px-4 py-3 rounded-2xl border-b-4 border transition cursor-pointer ${tab.accent} ${isActive
-                  ? 'bg-gold-500/10 border-x-gold-500/40 border-t-gold-500/40 shadow-sm'
-                  : 'bg-white/60 dark:bg-[#150A11]/60 border-x-stone-200/80 border-t-stone-200/80 dark:border-x-maroon-900/40 dark:border-t-maroon-900/40 hover:bg-white dark:hover:bg-[#1C0D18]'
+                ? 'bg-gold-500/10 border-x-gold-500/40 border-t-gold-500/40 shadow-sm'
+                : 'bg-white/60 dark:bg-[#150A11]/60 border-x-stone-200/80 border-t-stone-200/80 dark:border-x-maroon-900/40 dark:border-t-maroon-900/40 hover:bg-white dark:hover:bg-[#1C0D18]'
                 }`}
             >
               <div className="flex items-center justify-between gap-2">

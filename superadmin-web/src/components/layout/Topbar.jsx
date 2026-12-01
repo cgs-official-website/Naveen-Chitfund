@@ -16,16 +16,53 @@ import {
   X,
   ExternalLink,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useSearchTerm } from '../../hooks/useSearchTerm';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
 import { useAdminNotifications } from './useAdminNotifications';
+
+// Pages whose list responds to the top search bar (live filter via ?q=)
+const SEARCHABLE_PAGES = {
+  '/chit/foremen': 'Search foremen by name or phone...',
+  '/chit/groups': 'Search chit groups...',
+  '/chit/subscribers': 'Search subscribers by name or phone...',
+  '/chit/auctions': 'Search auctions by group, month or winner...',
+  '/chit/payments': 'Search payments by name, phone or order ID...',
+  '/chit/sureties': 'Search by subscriber, phone or group...',
+  '/chit/audit': 'Search audit logs...',
+};
+const DEFAULT_PLACEHOLDER = 'Search chits, foremen, tickets, logs...';
 
 export const Topbar = ({ onToggleSidebar }) => {
   const navigate = useNavigate();
   const { admin, logout } = useAuthStore();
   const { isDark, toggleTheme } = useThemeStore();
-  const [searchQuery, setSearchQuery] = useState('');
+  const location = useLocation();
+  const pageSearchable = Object.prototype.hasOwnProperty.call(SEARCHABLE_PAGES, location.pathname);
+  const [urlSearch, setUrlSearch] = useSearchTerm();
+  const [searchQuery, setSearchQuery] = useState(urlSearch);
+
+  // Keep the box in sync when the page's own filter (or navigation) changes ?q=
+  useEffect(() => {
+    setSearchQuery(pageSearchable ? urlSearch : '');
+  }, [urlSearch, pageSearchable]);
+
+  // Live-filter the current page (debounced)
+  useEffect(() => {
+    if (!pageSearchable) return undefined;
+    const value = searchQuery.trim();
+    if (value === urlSearch) return undefined;
+    const t = setTimeout(() => setUrlSearch(value), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery, pageSearchable, urlSearch, setUrlSearch]);
+
+  // On pages without a list (Dashboard, Settings...), Enter searches chit groups
+  const handleSearchKeyDown = (e) => {
+    if (e.key === 'Enter' && !pageSearchable && searchQuery.trim()) {
+      navigate(`/chit/groups?q=${encodeURIComponent(searchQuery.trim())}`);
+    }
+  };
   const [showNotifications, setShowNotifications] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -109,9 +146,10 @@ export const Topbar = ({ onToggleSidebar }) => {
               </div>
               <input
                 type="text"
-                placeholder="Search chits, foremen, tickets, logs..."
+                placeholder={SEARCHABLE_PAGES[location.pathname] || DEFAULT_PLACEHOLDER}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
                 className="w-full pl-10 pr-4 py-2.5 rounded-full text-xs font-medium bg-stone-100/90 dark:bg-[#1A0B16] border border-stone-200/80 dark:border-maroon-900/50 text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500 transition-all shadow-2xs"
               />
             </div>
@@ -124,9 +162,8 @@ export const Topbar = ({ onToggleSidebar }) => {
               <button
                 type="button"
                 onClick={() => setShowNotifications((prev) => !prev)}
-                className={`w-10 h-10 rounded-full border border-stone-200/90 dark:border-maroon-800/60 bg-stone-100/80 dark:bg-[#1A0B16] text-slate-700 dark:text-stone-300 flex items-center justify-center shadow-xs cursor-pointer hover:bg-stone-200/70 dark:hover:bg-maroon-900/50 transition relative ${
-                  showNotifications ? 'ring-2 ring-gold-400 bg-stone-200/80 dark:bg-maroon-900/60' : ''
-                }`}
+                className={`w-10 h-10 rounded-full border border-stone-200/90 dark:border-maroon-800/60 bg-stone-100/80 dark:bg-[#1A0B16] text-slate-700 dark:text-stone-300 flex items-center justify-center shadow-xs cursor-pointer hover:bg-stone-200/70 dark:hover:bg-maroon-900/50 transition relative ${showNotifications ? 'ring-2 ring-gold-400 bg-stone-200/80 dark:bg-maroon-900/60' : ''
+                  }`}
                 title="Notifications"
                 aria-label="Open notifications"
               >
