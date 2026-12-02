@@ -34,13 +34,8 @@ export async function finalizeAuctionClose({
   }
   const auction = auctionRes.rows[0];
 
-<<<<<<< Updated upstream
-  if (auction.status === 'COMPLETED' || auction.status === 'CANCELLED') {
-    return { alreadyCompleted: true, alreadyClosed: true, status: auction.status, auction };
-=======
   if (auction.status === 'COMPLETED' || auction.status === 'NO_BIDS') {
     return { alreadyCompleted: true, auction };
->>>>>>> Stashed changes
   }
 
   const groupRes = await query('SELECT * FROM chit_groups WHERE id = $1', [auction.chit_group_id]);
@@ -79,19 +74,12 @@ export async function finalizeAuctionClose({
     }
   }
 
-<<<<<<< Updated upstream
-  // 3. NO BIDS PLACED -> the auction is CANCELLED automatically.
-  //    No ticket holder is declared winner, no subscription status changes, no ledger entries.
-  if (!winningPct || !winningSubId) {
-    return cancelAuctionNoBids({ auction, group, actorId, actorType, reason, forceClosed, io });
-=======
   // 3. No bids placed: do NOT invent a winner. Close with no winner so the
   //    Foreman can reschedule this month.
   if (!winningPct || !winningSubId) {
     return closeWithoutWinner({
       auction, group, auctionId, actorId, actorType, reason, forceClosed, io,
     });
->>>>>>> Stashed changes
   }
 
   // 4. Execute atomic database transaction
@@ -246,26 +234,6 @@ export async function finalizeAuctionClose({
   };
 }
 
-<<<<<<< Updated upstream
-
-/**
- * Cancels an auction that ended with zero bids.
- * - Status -> CANCELLED (no winner, no payout, no dividend, no SB/PS transition)
- * - All open tickets -> EXPIRED
- * - Audit log + realtime broadcast + group notification
- */
-async function cancelAuctionNoBids({ auction, group, actorId, actorType, reason, forceClosed, io }) {
-  const auctionId = auction.id;
-  const cancelReason = reason || 'Auction cancelled automatically: no bids were placed';
-
-  await withTransaction(async (client) => {
-    await client.query(
-      `UPDATE chit_auctions
-       SET status = 'CANCELLED', winning_bid_pct = NULL, winning_subscription_id = NULL, closed_at = now()
-       WHERE id = $1`,
-      [auctionId]
-    );
-=======
 async function closeWithoutWinner({ auction, group, auctionId, actorId, actorType, reason, forceClosed, io }) {
   const closed = await withTransaction(async (client) => {
     const upd = await client.query(
@@ -276,35 +244,16 @@ async function closeWithoutWinner({ auction, group, auctionId, actorId, actorTyp
       [auctionId]
     );
     if (!upd.rows.length) return null;
->>>>>>> Stashed changes
 
     await expireAuctionTickets(client, auctionId, null);
 
     await logAuditEvent(client, {
-<<<<<<< Updated upstream
-      eventType: 'AUCTION_CANCELLED_NO_BIDS',
-=======
       eventType: 'AUCTION_CLOSED_NO_BIDS',
->>>>>>> Stashed changes
       actorId,
       actorType,
       entityType: 'chit_auctions',
       entityId: auctionId,
       metadata: {
-<<<<<<< Updated upstream
-        reason: cancelReason,
-        monthNumber: auction.month_number,
-        forceClosed,
-      },
-    });
-  });
-
-  try {
-    await redis.del(auctionKey(auctionId));
-    await redis.del(auctionBidsKey(auctionId));
-  } catch (redisErr) {
-    console.warn('[AuctionClose] Redis cleanup warning:', redisErr.message);
-=======
         reason: reason || (forceClosed ? 'Superadmin early stop with no bids' : 'Auction timer ended with no bids'),
         monthNumber: auction.month_number,
       },
@@ -319,64 +268,18 @@ async function closeWithoutWinner({ auction, group, auctionId, actorId, actorTyp
     await redis.del(auctionBidsKey(auctionId));
   } catch (e) {
     console.warn('[AuctionClose] Redis cleanup warning:', e.message);
->>>>>>> Stashed changes
   }
 
   const closedAtIso = new Date().toISOString();
   if (io) {
-<<<<<<< Updated upstream
-    broadcastClose(io, auctionId, {
-      cancelled: true,
-      status: 'CANCELLED',
-      winningBidPct: null,
-      winningSubscriptionId: null,
-      winningTicketNumber: null,
-      closedAt: closedAtIso,
-      forceClosed,
-      reason: cancelReason,
-    });
-    io.to(`auction:${auctionId}`).emit('auction:tickets_expired', { auctionId });
-    io.emit('auction:cancelled', { auctionId, closedAt: closedAtIso, reason: cancelReason });
-=======
     broadcastClose(io, auctionId, { noWinner: true, status: 'NO_BIDS', closedAt: closedAtIso, forceClosed });
     io.to(`auction:${auctionId}`).emit('auction:tickets_expired', { auctionId });
->>>>>>> Stashed changes
   }
 
   try {
     await sendGroupNotification({
       io,
       chitGroupId: auction.chit_group_id,
-<<<<<<< Updated upstream
-      title: `Auction Cancelled: ${group.name}`,
-      body: `Month #${auction.month_number} auction for ${group.name} was cancelled because no bids were placed. It will be rescheduled by the Foreman.`,
-      category: 'AUCTION',
-      data: {
-        auctionId,
-        chitGroupId: auction.chit_group_id,
-        monthNumber: auction.month_number,
-        status: 'CANCELLED',
-      },
-    });
-  } catch (notifErr) {
-    console.warn('[AuctionClose] Notification dispatch error:', notifErr.message);
-  }
-
-  return {
-    auctionId,
-    status: 'CANCELLED',
-    cancelled: true,
-    winningBidPct: null,
-    winningSubscriptionId: null,
-    winnerSubscriptionId: null,
-    winningTicketNumber: null,
-    closedAt: closedAtIso,
-    prizeAmount: 0,
-    dividendPerSubscriber: [],
-    message: 'Auction cancelled: no bids were placed',
-  };
-}
-=======
       title: `Auction Closed With No Bids: ${group.name}`,
       body: `Month #${auction.month_number} auction for ${group.name} received no bids. No prize was awarded. A new auction will be scheduled.`,
       category: 'AUCTION',
@@ -388,4 +291,3 @@ async function closeWithoutWinner({ auction, group, auctionId, actorId, actorTyp
 
   return { auctionId, status: 'NO_BIDS', noWinner: true, closedAt: closedAtIso };
 }
->>>>>>> Stashed changes

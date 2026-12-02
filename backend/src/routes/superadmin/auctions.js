@@ -449,35 +449,21 @@ router.post(
 
     // Check if an auction already exists for this group and month
     const existing = await query(
-<<<<<<< Updated upstream
-      "SELECT id, status FROM chit_auctions WHERE chit_group_id = $1 AND month_number = $2 AND status <> 'CANCELLED'",
-=======
       `SELECT id, status FROM chit_auctions
       WHERE chit_group_id = $1 AND month_number = $2 AND status <> 'NO_BIDS'`,
->>>>>>> Stashed changes
       [chitGroupId, monthNumber]
     );
     if (existing.rows.length) {
       throw new ApiError(400, `Auction for Month #${monthNumber} already exists (${existing.rows[0].status})`);
     }
 
-<<<<<<< Updated upstream
-    // Always create as SCHEDULED; startAuctionSession() flips it to LIVE and stamps started_at,
-    // which is what the fixed-duration countdown and auto-close monitor depend on.
-=======
->>>>>>> Stashed changes
     const initialStatus = 'SCHEDULED';
     const scheduledDate = startImmediately
       ? new Date().toISOString()
       : scheduledAt
-<<<<<<< Updated upstream
-        ? new Date(scheduledAt).toISOString()
-        : new Date(Date.now() + 3600 * 1000).toISOString();
-=======
       ? new Date(scheduledAt).toISOString()
       : new Date(Date.now() + 3600 * 1000).toISOString();
 
->>>>>>> Stashed changes
     const limitCount = maxParticipants || group.duration_months || 20;
     const durationSeconds = Number(durationMinutes || 5) * 60;
 
@@ -556,11 +542,7 @@ router.post(
         actorType: 'SUPERADMIN',
         entityType: 'chit_auctions',
         entityId: newAuction.id,
-<<<<<<< Updated upstream
-        metadata: { chitGroupId, monthNumber, status: startImmediately ? 'LIVE' : initialStatus, maxParticipants: limitCount, scheduledAt: scheduledDate, durationSeconds },
-=======
         metadata: { chitGroupId, monthNumber, status: startImmediately ? 'LIVE' : 'SCHEDULED', maxParticipants: limitCount, scheduledAt: scheduledDate, durationSeconds },
->>>>>>> Stashed changes
         ipAddress: req.ip,
       });
     } catch (auditErr) {
