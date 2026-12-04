@@ -9,7 +9,7 @@ import { toPaise } from '../../utils/money.js';
 const router = express.Router();
 
 const createChitGroupSchema = z.object({
-  name: z.string().min(3, 'Group name must be at least 3 characters'),
+  name: z.string().trim().min(3, 'Group name must be at least 3 characters'),
   chitAmount: z.number().positive('Chit amount must be positive'),
   durationMonths: z.number().int().min(2, 'Duration must be at least 2 months').max(120),
   foremanCommissionPct: z.number().min(0).max(20).default(5),
@@ -28,6 +28,15 @@ router.post(
   asyncHandler(async (req, res) => {
     const b = req.body;
     const chitAmountPaise = toPaise(b.chitAmount);
+
+    // Group names must be unique (case-insensitive, ignoring extra spaces)
+    const dupRes = await query(
+      `SELECT id FROM chit_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+      [b.name]
+    );
+    if (dupRes.rows.length) {
+      throw new ApiError(409, `A chit group named "${b.name}" already exists. Please choose a different name.`);
+    }
 
     const foremanRes = await query(
       `SELECT id, full_name, kyc_status FROM users WHERE id = $1 AND role = 'admin'`,
@@ -114,6 +123,21 @@ router.post(
       message: 'Chit Group created successfully',
       data: newGroup,
     });
+  })
+);
+
+// GET /api/v1/superadmin/chit-groups/check-name?name=...
+router.get(
+  '/check-name',
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const name = String(req.query.name || '').trim();
+    if (!name) return res.json({ success: true, exists: false });
+    const { rows } = await query(
+      `SELECT id FROM chit_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+      [name]
+    );
+    res.json({ success: true, exists: rows.length > 0 });
   })
 );
 

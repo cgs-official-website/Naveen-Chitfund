@@ -3,7 +3,9 @@
 @tailwind utilities;
 
 @layer base {
-  html, body {
+
+  html,
+  body {
     font-family: 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
     @apply antialiased bg-[#F8F6F0] text-slate-900 dark:bg-[#0E060B] dark:text-slate-100;
   }
@@ -27,6 +29,7 @@
 .luxury-card-glow {
   position: relative;
 }
+
 .luxury-card-glow::after {
   content: '';
   position: absolute;
@@ -68,7 +71,9 @@
 }
 
 /* Form input focus ring - brand gold */
-input:focus, select:focus, textarea:focus {
+input:focus,
+select:focus,
+textarea:focus {
   outline: none;
 }
 
@@ -77,3 +82,62 @@ input:focus, select:focus, textarea:focus {
   @apply bg-gold-400/40 text-maroon-950 dark:text-gold-200;
 }
 
+
+/* ---------- Print: print only the open modal (Form XIV / GST invoice) ---------- */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  /* Hide the whole app (sidebar, topbar, page) while a modal is open */
+  body.modal-open #root {
+    display: none !important;
+  }
+
+  body.modal-open {
+    background: #fff !important;
+    overflow: visible !important;
+  }
+
+  /* Un-fix the modal so it flows as ONE normal page (fixed elements repeat on every page) */
+  .modal-print-root {
+    position: static !important;
+    display: block !important;
+    inset: auto !important;
+    padding: 0 !important;
+  }
+
+  .print-hide {
+    display: none !important;
+  }
+
+  .modal-print-dialog {
+    position: static !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    animation: none !important;
+  }
+
+  .modal-print-content {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  /* Paper-friendly colours regardless of dark mode */
+  .modal-print-dialog,
+  .modal-print-dialog * {
+    color: #111 !important;
+    background: transparent !important;
+    border-color: #999 !important;
+    box-shadow: none !important;
+  }
+
+  .modal-print-dialog {
+    break-inside: avoid;
+  }
+}

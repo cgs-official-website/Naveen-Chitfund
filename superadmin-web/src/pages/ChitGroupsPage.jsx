@@ -48,6 +48,21 @@ export const ChitGroupsPage = () => {
     },
     enabled: isCreateModalOpen,
   });
+  // Live duplicate-name check (debounced) for the create form
+  const [debouncedName, setDebouncedName] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedName(newGroupForm.name.trim()), 350);
+    return () => clearTimeout(t);
+  }, [newGroupForm.name]);
+  const { data: nameCheck } = useQuery({
+    queryKey: ['superadmin-chit-group-name-check', debouncedName],
+    queryFn: async () => {
+      const res = await api.get('/api/v1/superadmin/chit-groups/check-name', { params: { name: debouncedName } });
+      return res.data;
+    },
+    enabled: isCreateModalOpen && debouncedName.length >= 3,
+  });
+  const nameTaken = Boolean(nameCheck?.exists) && debouncedName.toLowerCase() === newGroupForm.name.trim().toLowerCase();
   const activeForemen = (foremenData || []).filter((f) => f.kyc_status === 'APPROVED');
   const { data: detailData, isLoading: isDetailLoading } = useQuery({
     queryKey: ['superadmin-group-detail', selectedGroupId],
@@ -330,8 +345,9 @@ export const ChitGroupsPage = () => {
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (nameTaken) return;
           createChitGroupMutation.mutate({
-            name: newGroupForm.name,
+            name: newGroupForm.name.trim(),
             chitAmount: Number(newGroupForm.chitAmount),
             durationMonths: Number(newGroupForm.durationMonths),
             foremanCommissionPct: Number(newGroupForm.foremanCommissionPct),
@@ -358,9 +374,14 @@ export const ChitGroupsPage = () => {
             required
             placeholder="e.g. Kaveri Premium 2L or Godavari 5L"
             value={newGroupForm.name}
-            onChange={(e) => setNewGroupForm({ ...newGroupForm, name: e.target.value })}
-            className="w-full text-xs py-2.5 px-3 bg-stone-50 dark:bg-[#1C0D18] border border-stone-200 dark:border-maroon-800/60 rounded-xl text-stone-800 dark:text-stone-200 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500"
+            onChange={(e) => { setCreateError(''); setNewGroupForm({ ...newGroupForm, name: e.target.value }); }}
+            className={`w-full text-xs py-2.5 px-3 bg-stone-50 dark:bg-[#1C0D18] border rounded-xl text-stone-800 dark:text-stone-200 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500 ${nameTaken ? 'border-rose-500' : 'border-stone-200 dark:border-maroon-800/60'}`}
           />
+          {nameTaken && (
+            <p className="mt-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+              A chit group named &quot;{newGroupForm.name.trim()}&quot; already exists. Please use a different name.
+            </p>
+          )}
         </div>
 
         <div>
@@ -510,7 +531,7 @@ export const ChitGroupsPage = () => {
           </button>
           <button
             type="submit"
-            disabled={createChitGroupMutation.isPending}
+            disabled={createChitGroupMutation.isPending || nameTaken}
             className="px-4 py-2 text-xs font-bold bg-gold-500 hover:bg-gold-400 text-stone-950 rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50"
           >
             {createChitGroupMutation.isPending ? 'Sanctioning...' : 'Sanction & Create Group'}

@@ -17,50 +17,80 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { useSearchTerm } from '../../hooks/useSearchTerm';
+import { navItems } from './Sidebar';
 import { useAuthStore } from '../../store/authStore';
 import { useThemeStore } from '../../store/themeStore';
 import { useAdminNotifications } from './useAdminNotifications';
 
-// Pages whose list responds to the top search bar (live filter via ?q=)
-const SEARCHABLE_PAGES = {
-  '/chit/foremen': 'Search foremen by name or phone...',
-  '/chit/groups': 'Search chit groups...',
-  '/chit/subscribers': 'Search subscribers by name or phone...',
-  '/chit/auctions': 'Search auctions by group, month or winner...',
-  '/chit/payments': 'Search payments by name, phone or order ID...',
-  '/chit/sureties': 'Search by subscriber, phone or group...',
-  '/chit/audit': 'Search audit logs...',
+// Header search finds MODULES (pages). Each page keeps its own inner search box.
+const MODULE_KEYWORDS = {
+  '/chit/dashboard': 'home overview stats summary',
+  '/chit/foremen': 'foreman organiser agent kyc',
+  '/chit/groups': 'chit group scheme create sanction pso fdr',
+  '/chit/subscribers': 'subscriber member customer ticket',
+  '/chit/kyc': 'kyc verification documents aadhaar pan approve',
+  '/chit/auctions': 'auction bid live bidding winner',
+  '/chit/payments': 'payment installment razorpay order dues',
+  '/chit/sureties': 'surety guarantor cibil payout disbursal rtgs prize',
+  '/chit/ledger': 'ledger accounts debit credit double entry',
+  '/chit/compliance': 'gst invoice form xiv tax filing registrar statutory',
+  '/chit/audit': 'audit log history activity events',
+  '/chit/settings': 'settings password profile security',
 };
-const DEFAULT_PLACEHOLDER = 'Search chits, foremen, tickets, logs...';
+const SEARCH_PLACEHOLDER = 'Search modules (e.g. Payments, Foremen, GST, Audit)...';
 
 export const Topbar = ({ onToggleSidebar }) => {
   const navigate = useNavigate();
   const { admin, logout } = useAuthStore();
   const { isDark, toggleTheme } = useThemeStore();
   const location = useLocation();
-  const pageSearchable = Object.prototype.hasOwnProperty.call(SEARCHABLE_PAGES, location.pathname);
-  const [urlSearch, setUrlSearch] = useSearchTerm();
-  const [searchQuery, setSearchQuery] = useState(urlSearch);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const searchRef = useRef(null);
 
-  // Keep the box in sync when the page's own filter (or navigation) changes ?q=
+  const term = searchQuery.trim().toLowerCase();
+  const moduleResults = term
+    ? navItems.filter((m) =>
+      `${m.label} ${MODULE_KEYWORDS[m.path] || ''}`.toLowerCase().includes(term)
+    )
+    : [];
+
+  // Clear the box whenever we land on a new module
   useEffect(() => {
-    setSearchQuery(pageSearchable ? urlSearch : '');
-  }, [urlSearch, pageSearchable]);
+    setSearchQuery('');
+    setSearchOpen(false);
+  }, [location.pathname]);
 
-  // Live-filter the current page (debounced)
+  useEffect(() => { setActiveIdx(0); }, [searchQuery]);
+
   useEffect(() => {
-    if (!pageSearchable) return undefined;
-    const value = searchQuery.trim();
-    if (value === urlSearch) return undefined;
-    const t = setTimeout(() => setUrlSearch(value), 300);
-    return () => clearTimeout(t);
-  }, [searchQuery, pageSearchable, urlSearch, setUrlSearch]);
+    const onDown = (e) => {
+      if (searchRef.current && !searchRef.current.contains(e.target)) setSearchOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
 
-  // On pages without a list (Dashboard, Settings...), Enter searches chit groups
+  const goToModule = (path) => {
+    setSearchQuery('');
+    setSearchOpen(false);
+    navigate(path);
+  };
+
   const handleSearchKeyDown = (e) => {
-    if (e.key === 'Enter' && !pageSearchable && searchQuery.trim()) {
-      navigate(`/chit/groups?q=${encodeURIComponent(searchQuery.trim())}`);
+    if (e.key === 'ArrowDown' && moduleResults.length) {
+      e.preventDefault();
+      setActiveIdx((i) => (i + 1) % moduleResults.length);
+    } else if (e.key === 'ArrowUp' && moduleResults.length) {
+      e.preventDefault();
+      setActiveIdx((i) => (i - 1 + moduleResults.length) % moduleResults.length);
+    } else if (e.key === 'Enter' && moduleResults.length) {
+      e.preventDefault();
+      goToModule(moduleResults[activeIdx]?.path || moduleResults[0].path);
+    } else if (e.key === 'Escape') {
+      setSearchQuery('');
+      setSearchOpen(false);
     }
   };
   const [showNotifications, setShowNotifications] = useState(false);
@@ -140,18 +170,49 @@ export const Topbar = ({ onToggleSidebar }) => {
             </button>
 
             {/* Reference UI Rounded Search Pill Bar */}
-            <div className="relative flex-1 max-w-md hidden sm:block">
+            <div className="relative flex-1 max-w-md hidden sm:block" ref={searchRef}>
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-stone-400 dark:text-stone-500">
                 <Search className="w-4 h-4" />
               </div>
               <input
                 type="text"
-                placeholder={SEARCHABLE_PAGES[location.pathname] || DEFAULT_PLACEHOLDER}
+                placeholder={SEARCH_PLACEHOLDER}
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
+                onFocus={() => setSearchOpen(true)}
                 onKeyDown={handleSearchKeyDown}
+                aria-label="Search modules"
                 className="w-full pl-10 pr-4 py-2.5 rounded-full text-xs font-medium bg-stone-100/90 dark:bg-[#1A0B16] border border-stone-200/80 dark:border-maroon-900/50 text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500 transition-all shadow-2xs"
               />
+              {searchOpen && term && (
+                <div className="absolute left-0 right-0 top-full mt-2 bg-white dark:bg-[#150711] border border-stone-200 dark:border-gold-500/30 rounded-2xl shadow-2xl z-50 overflow-hidden">
+                  {moduleResults.length === 0 ? (
+                    <div className="px-4 py-3 text-[11px] text-stone-500 dark:text-stone-400">
+                      No module matches &quot;{searchQuery.trim()}&quot;
+                    </div>
+                  ) : (
+                    moduleResults.map((m, i) => {
+                      const Icon = m.icon;
+                      return (
+                        <button
+                          key={m.path}
+                          type="button"
+                          onMouseEnter={() => setActiveIdx(i)}
+                          onClick={() => goToModule(m.path)}
+                          className={`w-full flex items-center gap-3 px-4 py-2.5 text-left text-xs font-bold transition cursor-pointer ${i === activeIdx
+                              ? 'bg-gold-500/15 text-gold-700 dark:text-gold-300'
+                              : 'text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-maroon-950/40'
+                            }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="flex-1 truncate">{m.label}</span>
+                          <ArrowRight className="w-3 h-3 opacity-60" />
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

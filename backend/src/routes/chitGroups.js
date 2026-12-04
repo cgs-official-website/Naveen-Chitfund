@@ -96,6 +96,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const b = req.body;
     const chitAmountPaise = toPaise(b.chitAmount);
+    const dupRes = await query(
+      `SELECT id FROM chit_groups WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+      [b.name]
+    );
+    if (dupRes.rows.length) {
+      throw new ApiError(409, `A chit group named "${b.name}" already exists. Please choose a different name.`);
+    }
     const { rows } = await query(
       `INSERT INTO chit_groups
          (name, chit_amount, chit_amount_paise, duration_months, foreman_commission_pct, registrar_state_code, dividend_distribution_policy, status)

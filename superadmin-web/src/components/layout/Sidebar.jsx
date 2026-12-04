@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useAdminNotifications } from './useAdminNotifications';
 
-const navItems = [
+export const navItems = [
   { path: '/chit/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/chit/foremen', label: 'Foremen', icon: Building2 },
   { path: '/chit/groups', label: 'Chit Groups', icon: Layers },
@@ -58,11 +58,10 @@ export const Sidebar = ({
 
       {/* Sidebar Container - Reference Curved Dock Style */}
       <aside
-        className={`fixed z-50 flex flex-col bg-[#140810]/95 dark:bg-[#12060E]/95 text-slate-300 border border-gold-500/20 shadow-2xl transition-all duration-300 ease-in-out backdrop-blur-2xl overflow-hidden ${
-          mobileActive
+        className={`fixed z-50 flex flex-col bg-[#140810]/95 dark:bg-[#12060E]/95 text-slate-300 border border-gold-500/20 shadow-2xl transition-all duration-300 ease-in-out backdrop-blur-2xl overflow-hidden ${mobileActive
             ? 'top-3 bottom-3 left-3 translate-x-0 w-64 rounded-[30px]'
             : '-translate-x-[150%] pointer-events-none lg:pointer-events-auto lg:top-3 lg:bottom-3 lg:left-3 lg:translate-x-0 lg:rounded-[30px]'
-        } ${isDesktopOpen ? 'lg:w-64' : 'lg:w-20'}`}
+          } ${isDesktopOpen ? 'lg:w-64' : 'lg:w-20'}`}
       >
         {/* Brand Header & Top Collapse Control */}
         <div className={`flex items-center ${isDesktopOpen ? 'justify-between px-3.5' : 'justify-center px-0'} h-20 bg-gradient-to-b from-[#1C0A16]/80 to-transparent`}>
@@ -130,12 +129,10 @@ export const Sidebar = ({
                 onClick={handleClick}
                 title={!isDesktopOpen ? `${item.label} ${badgeCount > 0 ? `(${badgeCount})` : ''}` : undefined}
                 className={({ isActive }) =>
-                  `group relative flex items-center ${
-                    showLabel ? 'justify-between px-3.5' : 'justify-center px-0'
-                  } py-2.5 rounded-2xl text-xs font-bold tracking-wide transition-all duration-200 min-h-[44px] ${
-                    isActive
-                      ? 'bg-gradient-to-r from-gold-500 via-gold-400 to-amber-500 text-[#140810] font-black shadow-lg shadow-gold-500/25 ring-1 ring-gold-300'
-                      : 'text-stone-300/80 hover:bg-white/5 hover:text-gold-300 active:scale-[0.98]'
+                  `group relative flex items-center ${showLabel ? 'justify-between px-3.5' : 'justify-center px-0'
+                  } py-2.5 rounded-2xl text-xs font-bold tracking-wide transition-all duration-200 min-h-[44px] ${isActive
+                    ? 'bg-gradient-to-r from-gold-500 via-gold-400 to-amber-500 text-[#140810] font-black shadow-lg shadow-gold-500/25 ring-1 ring-gold-300'
+                    : 'text-stone-300/80 hover:bg-white/5 hover:text-gold-300 active:scale-[0.98]'
                   }`
                 }
               >
@@ -143,9 +140,8 @@ export const Sidebar = ({
                   <>
                     <div className="flex items-center gap-3">
                       <div
-                        className={`relative w-7 h-7 rounded-xl flex items-center justify-center transition-all ${
-                          isDesktopOpen || mobileActive ? '' : 'w-10 h-10 rounded-2xl'
-                        }`}
+                        className={`relative w-7 h-7 rounded-xl flex items-center justify-center transition-all ${isDesktopOpen || mobileActive ? '' : 'w-10 h-10 rounded-2xl'
+                          }`}
                       >
                         <Icon className="w-4 h-4 shrink-0 transition-transform group-hover:scale-110" />
                         {/* Compact indicator dot when sidebar is collapsed */}
@@ -161,11 +157,10 @@ export const Sidebar = ({
                     {/* Numeric counter badge in sidebar - disappears on click */}
                     {showLabel && badgeCount > 0 && (
                       <span
-                        className={`inline-flex items-center justify-center px-2 py-0.5 min-w-[20px] text-[10px] font-black rounded-full transition-all shadow-xs ${
-                          isActive
+                        className={`inline-flex items-center justify-center px-2 py-0.5 min-w-[20px] text-[10px] font-black rounded-full transition-all shadow-xs ${isActive
                             ? 'bg-[#140810] text-gold-300 ring-1 ring-[#140810]'
                             : 'bg-rose-500 text-white shadow-rose-500/40 animate-pulse'
-                        }`}
+                          }`}
                       >
                         {badgeCount > 99 ? '99+' : badgeCount}
                       </span>
