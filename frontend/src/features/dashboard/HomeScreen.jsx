@@ -89,6 +89,16 @@ export const HomeScreen = ({
   const totalPortfolioValue = activeChits.reduce((acc, c) => acc + (c.chit_amount || 0), 0);
   const totalDividendEarned = activeChits.reduce((acc, c) => acc + (c.total_dividend_earned || 0), 0);
   const nextChitDue = activeChits[0];
+  // Prized (SB / PS) members can watch the live auction but cannot bid or apply for a token
+  const isAuctionSpectator = Boolean(
+    currentAuction &&
+    (currentAuction.can_bid === false ||
+      activeChits.some(
+        (c) =>
+          c.chit_group_id === currentAuction.chit_group_id &&
+          (c.subscriber_status === 'SB' || c.subscriber_status === 'PS')
+      ))
+  );
 
   const recentGroups = [...(availableGroups || [])]
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
@@ -378,25 +388,27 @@ export const HomeScreen = ({
                 {currentAuction.status === 'IN_PROGRESS'
                   ? `${currentAuction.present_subscribers} of ${currentAuction.total_subscribers}`
                   : currentAuction.scheduled_at
-                  ? new Date(currentAuction.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                  : 'Awaiting Admin'}
+                    ? new Date(currentAuction.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : 'Awaiting Admin'}
               </Text>
             </View>
           </View>
 
           <Button
             title={
-              currentAuction.status === 'IN_PROGRESS'
-                ? (activeTicket?.status === 'ACTIVE'
+              isAuctionSpectator
+                ? (currentAuction.status === 'IN_PROGRESS' ? 'Watch Live Auction (View Only)' : 'View Scheduled Auction')
+                : currentAuction.status === 'IN_PROGRESS'
+                  ? (activeTicket?.status === 'ACTIVE'
                     ? 'Enter Live Auction Room'
                     : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
-                    ? 'Check Ticket Status'
-                    : 'Apply for Auction Token')
-                : (activeTicket?.status === 'ACTIVE'
+                      ? 'Check Ticket Status'
+                      : 'Apply for Auction Token')
+                  : (activeTicket?.status === 'ACTIVE'
                     ? 'View Scheduled Auction (Token Approved)'
                     : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
-                    ? 'Check Token Status'
-                    : 'Apply for Bidding Token')
+                      ? 'Check Token Status'
+                      : 'Apply for Bidding Token')
             }
             variant="gold"
             icon={<Gavel size={18} color={theme.maroon.deep} />}

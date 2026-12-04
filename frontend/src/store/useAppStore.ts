@@ -160,6 +160,10 @@ export interface Auction {
   winner_name?: string | null;
   winner_ticket_number?: number | null;
   foreman_commission_pct?: number;
+  /** Viewer's status in this group, from the server. SB / PS = already prized -> watch only. */
+  my_subscriber_status?: SubscriberStatus | null;
+  /** false for prized members: they can watch the live room but cannot bid or apply for a ticket. */
+  can_bid?: boolean;
   bids: BidItem[];
 }
 
@@ -427,7 +431,7 @@ async function fetchAuctionBidList(auctionId: string, chitAmount: number): Promi
 /** Map the /auctions/:id payload into the app's Auction shape. The server clock is the only timer source. */
 function buildAuctionFromDetail(
   detail: any,
-  meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number },
+  meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number; subscriberStatus?: SubscriberStatus },
   bids: BidItem[]
 ): Auction {
   const isLive = detail.status === 'LIVE';
@@ -469,6 +473,11 @@ function buildAuctionFromDetail(
     winner_name: detail.winner_name || null,
     winner_ticket_number: detail.winning_ticket_number || null,
     foreman_commission_pct: Number(detail.foreman_commission_pct || meta.commissionPct || 5.0),
+    my_subscriber_status: detail.my_subscriber_status ?? meta.subscriberStatus ?? null,
+    can_bid:
+      detail.can_bid !== undefined
+        ? Boolean(detail.can_bid)
+        : !(meta.subscriberStatus === 'SB' || meta.subscriberStatus === 'PS'),
     bids,
   };
 }
@@ -625,6 +634,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const chitsToInspect = passedChits && passedChits.length > 0 ? passedChits : state.activeChits;
 
+      // Rank: LIVE first, then SCHEDULED, then the most recent finished round.
+      const rank = (status: string) =>
+        status === 'LIVE' ? 3 : status === 'SCHEDULED' ? 2 : status === 'COMPLETED' || status === 'CANCELLED' ? 1 : 0;
+
       const pickAuction = (auctions: any[]) =>
         auctions.find((a: any) => a.status === 'LIVE') ||
         auctions.find((a: any) => a.status === 'SCHEDULED') ||
@@ -633,35 +646,46 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const loadAuction = async (
         auctionSummary: any,
-        meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number }
+        meta: { name?: string; chitAmount?: number; totalSubscribers?: number; commissionPct?: number; subscriberStatus?: SubscriberStatus }
       ) => {
         const detailRes = await apiClient.get(`/auctions/${auctionSummary.id}`);
         const detail = detailRes.data?.data;
         if (!detail) return false;
         const bids = await fetchAuctionBidList(detail.id, Number(meta.chitAmount || detail.chit_amount || 0));
         set({ currentAuction: buildAuctionFromDetail(detail, meta, bids) });
-        // Auto-fetch current user's ticket for this auction
-        get().fetchMyAuctionTicket(detail.id);
+        // Prized members only watch - they have no bidding ticket to fetch
+        const spectator = detail.can_bid === false || meta.subscriberStatus === 'SB' || meta.subscriberStatus === 'PS';
+        if (!spectator) get().fetchMyAuctionTicket(detail.id);
+        else set({ activeTicket: null });
         return true;
       };
 
-      // 1. Search auctions for user's subscribed chit groups
+      // 1. Look at EVERY group the user belongs to (prized or not) and show the most relevant auction.
+      //    A LIVE auction in any group must win over a finished auction of an earlier group.
+      let best: { auction: any; sub: Subscription; score: number } | null = null;
       for (const sub of chitsToInspect) {
         try {
           const res = await apiClient.get(`/chit-groups/${sub.chit_group_id}/auctions`);
           const auction = pickAuction(res.data?.data?.items || []);
-          if (
-            auction &&
-            (await loadAuction(auction, {
-              name: sub.chit_group_name,
-              chitAmount: Number(sub.chit_amount || 0),
-              totalSubscribers: sub.total_installments,
-            }))
-          ) {
-            return;
+          if (auction) {
+            const score = rank(auction.status);
+            if (!best || score > best.score) best = { auction, sub, score };
           }
         } catch {
-          // Skip
+          // Skip this group
+        }
+      }
+      if (best) {
+        try {
+          const ok = await loadAuction(best.auction, {
+            name: best.sub.chit_group_name,
+            chitAmount: Number(best.sub.chit_amount || 0),
+            totalSubscribers: best.sub.total_installments,
+            subscriberStatus: best.sub.subscriber_status,
+          });
+          if (ok) return;
+        } catch {
+          // fall through
         }
       }
 
@@ -760,6 +784,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   submitBid: async (bidPct: number) => {
     const state = get();
     if (!state.currentAuction) return { success: false, error: 'No live auction in progress' };
+    if (state.currentAuction.can_bid === false) {
+      return { success: false, error: 'You already won an earlier month. You can watch the live auction, but you cannot bid.' };
+    }
     const auctionId = state.currentAuction.id;
     const mySub = state.activeChits.find((c) => c.chit_group_id === state.currentAuction?.chit_group_id) || state.activeChits[0];
     const ticketNum = state.activeTicket?.ticket_number || mySub?.ticket_number || 7;
@@ -893,6 +920,8 @@ export const useAppStore = create<AppState>((set, get) => ({
               winner_name: isCancelled ? null : data.winner_name || latest.winner_name,
               winner_ticket_number: isCancelled ? null : data.winning_ticket_number || latest.winner_ticket_number,
               foreman_commission_pct: Number(data.foreman_commission_pct || latest.foreman_commission_pct || 5.0),
+              my_subscriber_status: data.my_subscriber_status ?? latest.my_subscriber_status ?? null,
+              can_bid: data.can_bid !== undefined ? Boolean(data.can_bid) : latest.can_bid,
               bids: bids.length ? bids : latest.bids,
             },
           });

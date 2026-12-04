@@ -89,11 +89,14 @@ export const LiveAuctionScreen = () => {
   // Past-month winners (SB / PS) may WATCH the live auction but can never bid or apply for a ticket.
   const isSpectatorOnly = Boolean(
     currentAuction &&
-    activeChits?.some(
-      (c) =>
-        c.chit_group_id === currentAuction.chit_group_id &&
-        (c.subscriber_status === 'SB' || c.subscriber_status === 'PS')
-    )
+    (currentAuction.can_bid === false ||
+      currentAuction.my_subscriber_status === 'SB' ||
+      currentAuction.my_subscriber_status === 'PS' ||
+      activeChits?.some(
+        (c) =>
+          c.chit_group_id === currentAuction.chit_group_id &&
+          (c.subscriber_status === 'SB' || c.subscriber_status === 'PS')
+      ))
   );
 
   const openHistoryDetail = async (item) => {
@@ -124,10 +127,10 @@ export const LiveAuctionScreen = () => {
 
   useEffect(() => {
     if (currentAuction?.id) {
-      fetchMyAuctionTicket(currentAuction.id);
+      if (!isSpectatorOnly) fetchMyAuctionTicket(currentAuction.id);
       fetchUserAuctionHistory();
     }
-  }, [currentAuction?.id, fetchMyAuctionTicket, fetchUserAuctionHistory]);
+  }, [currentAuction?.id, isSpectatorOnly, fetchMyAuctionTicket, fetchUserAuctionHistory]);
 
   // Sync state and compute dynamic remaining seconds from timing metadata
   useEffect(() => {
@@ -370,7 +373,19 @@ export const LiveAuctionScreen = () => {
 
             {/* Token Status / Apply card */}
             <View style={{ width: '100%', marginTop: 16 }}>
-              {activeTicket?.status === 'ACTIVE' ? (
+              {(enrolledGroup.subscriber_status === 'SB' || enrolledGroup.subscriber_status === 'PS') ? (
+                <View style={{ padding: 12, borderRadius: 12, backgroundColor: 'rgba(99, 102, 241, 0.12)', borderWidth: 1, borderColor: 'rgba(99, 102, 241, 0.4)', flexDirection: 'row', alignItems: 'center' }}>
+                  <Award size={18} color="#6366F1" />
+                  <View style={{ marginLeft: 8, flex: 1 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#6366F1' }}>
+                      Spectator Mode · You already won an earlier month
+                    </Text>
+                    <Text style={{ fontSize: 10.5, color: theme.text.secondary, marginTop: 2, lineHeight: 16 }}>
+                      You can join and watch every live auction in this group. Bidding is open to non-prized subscribers only.
+                    </Text>
+                  </View>
+                </View>
+              ) : activeTicket?.status === 'ACTIVE' ? (
                 <View style={{ padding: 12, borderRadius: 12, backgroundColor: 'rgba(16, 185, 129, 0.12)', borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.4)', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', overflow: 'hidden' }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
                     <ShieldCheck size={18} color="#10B981" />
@@ -473,6 +488,10 @@ export const LiveAuctionScreen = () => {
   }
 
   const handlePlaceBid = async () => {
+    if (isSpectatorOnly) {
+      Alert.alert('View Only', 'You already won an earlier month. You can watch the live auction, but you cannot bid.');
+      return;
+    }
     const minFloor = Math.max(
       Number(currentAuction?.foreman_commission_pct || 5.0),
       (currentAuction?.current_lowest_bid_pct || 0) > 0

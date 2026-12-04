@@ -16,6 +16,7 @@ export const SubscribersPage = () => {
   useEffect(() => { setPage(1); }, [search]);
   const [kycFilter, setKycFilter] = useState('');
   const [selectedSubId, setSelectedSubId] = useState(null);
+  const [selectedGroupId, setSelectedGroupId] = useState(null);
   const { data, isLoading } = useQuery({
     queryKey: ['superadmin-subscribers', page, pageSize, search, kycFilter],
     queryFn: async () => {
@@ -61,7 +62,7 @@ export const SubscribersPage = () => {
       </span>),
     },
     {
-      header: 'Enrolled On',
+      header: 'Registered On',
       accessorKey: 'created_at',
       cell: (item) => (<span className="text-xs text-slate-500">
         {new Date(item.created_at).toLocaleDateString()}
@@ -75,6 +76,19 @@ export const SubscribersPage = () => {
     },
   ];
   const sub = detailData?.subscriber;
+  // Installments are shown for ONE group at a time (the subscriber may be in many groups)
+  const allSubs = detailData?.subscriptions || [];
+  // Two different groups can share a name - add the ticket number so the choices are distinguishable
+  const groupOptions = allSubs.map((s) => ({
+    id: s.chit_group_id,
+    name: allSubs.filter((x) => x.group_name === s.group_name).length > 1 ? `${s.group_name} (Ticket #${s.ticket_number})` : s.group_name,
+  }));
+  const activeGroupId = groupOptions.find((g) => g.id === selectedGroupId)?.id || groupOptions[0]?.id || null;
+  const rank = (st) => (st === 'OVERDUE' ? 0 : st === 'PENDING' ? 1 : 2);
+  const groupInstallments = (detailData?.installments || [])
+    .filter((inst) => inst.chit_group_id === activeGroupId)
+    .sort((a, b) => rank(a.effective_status || a.status) - rank(b.effective_status || b.status) || a.month_number - b.month_number);
+  const countBy = (st) => groupInstallments.filter((i) => (i.effective_status || i.status) === st).length;
   return (<div className="space-y-6">
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
@@ -156,21 +170,30 @@ export const SubscribersPage = () => {
           </div>
         </div>
 
-        {/* Installments History */}
+        {/* Installments History - one group at a time */}
         <div>
-          <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider mb-2">
-            Recent Installments Schedule ({detailData?.installments?.length || 0})
-          </h4>
-          <div className="space-y-2 max-h-48 overflow-y-auto">
-            {(detailData?.installments || []).map((inst) => (<div key={inst.id} className="p-2.5 bg-slate-50 dark:bg-navy-950 border border-slate-100 dark:border-navy-800 rounded-2xl flex items-center justify-between text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
+              Installments Schedule ({groupInstallments.length})
+            </h4>
+            {groupOptions.length > 1 && (<select value={activeGroupId || ''} onChange={(e) => setSelectedGroupId(e.target.value)} className="text-xs py-1.5 px-3 bg-stone-50 dark:bg-[#1C0D18] border border-stone-200 dark:border-maroon-800/60 rounded-xl text-stone-800 dark:text-stone-200 focus:ring-2 focus:ring-gold-500/30 focus:border-gold-500">
+              {groupOptions.map((g) => (<option key={g.id} value={g.id}>{g.name}</option>))}
+            </select>)}
+          </div>
+          {groupInstallments.length > 0 && (<p className="text-[11px] text-slate-500 mb-2">
+            {groupOptions.find((g) => g.id === activeGroupId)?.name} • {countBy('OVERDUE')} overdue • {countBy('PENDING')} pending • {countBy('PAID')} paid
+          </p>)}
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {groupInstallments.map((inst) => (<div key={inst.id} className="p-2.5 bg-slate-50 dark:bg-navy-950 border border-slate-100 dark:border-navy-800 rounded-2xl flex items-center justify-between text-xs">
               <div>
                 <span className="font-semibold text-slate-800 dark:text-slate-200 block">
                   Month #{inst.month_number} — {inst.group_name}
                 </span>
                 <span className="text-slate-400 text-[11px]">Due: <CurrencyText amount={inst.amount_due} /></span>
               </div>
-              <StatusBadge status={inst.status} />
+              <StatusBadge status={inst.effective_status || inst.status} />
             </div>))}
+            {groupInstallments.length === 0 && (<div className="p-4 text-center text-xs text-slate-400">No installments for this group.</div>)}
           </div>
         </div>
       </div>)}

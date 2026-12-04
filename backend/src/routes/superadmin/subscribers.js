@@ -82,14 +82,24 @@ router.get(
       [id]
     );
 
-    // Installments history
+    // Installments of ALL the subscriber's groups (the page picks one group at a time).
+    // A PENDING installment past its due date counts as OVERDUE (same rule the ticket check uses).
+    // Order inside each group: OVERDUE first, then PENDING, then PAID; then by month number.
     const instRes = await query(
-      `SELECT i.*, s.ticket_number, cg.name AS group_name
-       FROM installments i
-       JOIN subscriptions s ON s.id = i.subscription_id
-       JOIN chit_groups cg ON cg.id = s.chit_group_id
-       WHERE s.user_id = $1
-       ORDER BY i.created_at DESC LIMIT 50`,
+      `SELECT * FROM (
+         SELECT i.*, s.ticket_number, s.chit_group_id, cg.name AS group_name,
+                CASE
+                  WHEN i.status = 'PENDING' AND i.due_date IS NOT NULL AND i.due_date < CURRENT_DATE THEN 'OVERDUE'
+                  ELSE i.status
+                END AS effective_status
+         FROM installments i
+         JOIN subscriptions s ON s.id = i.subscription_id
+         JOIN chit_groups cg ON cg.id = s.chit_group_id
+         WHERE s.user_id = $1
+       ) x
+       ORDER BY x.group_name ASC,
+                CASE x.effective_status WHEN 'OVERDUE' THEN 0 WHEN 'PENDING' THEN 1 ELSE 2 END ASC,
+                x.month_number ASC`,
       [id]
     );
 

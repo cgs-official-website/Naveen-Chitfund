@@ -206,16 +206,21 @@ router.get(
 
     const auction = rows[0];
 
-    // Live auction rooms are private to the chit group's subscribers (staff roles are exempt)
+    // Live auction rooms are private to the chit group's subscribers (staff roles are exempt).
+    // EVERY member of the group - prized (SB / PS) or not - may watch the room.
+    // Only non-prized (NPS) members may bid; the app uses `can_bid` to show spectator mode.
+    let mySubscriberStatus = null;
     if (!['admin', 'superadmin'].includes(req.user.role)) {
       const memberRes = await query(
-        'SELECT 1 FROM subscriptions WHERE chit_group_id = $1 AND user_id = $2',
+        'SELECT subscriber_status FROM subscriptions WHERE chit_group_id = $1 AND user_id = $2',
         [auction.chit_group_id, req.user.userId]
       );
       if (!memberRes.rows.length) {
         throw new ApiError(403, 'Live auctions are only visible to subscribers of this chit group');
       }
+      mySubscriberStatus = memberRes.rows[0].subscriber_status;
     }
+    const isPrizedViewer = mySubscriberStatus === 'SB' || mySubscriberStatus === 'PS';
 
     let liveState = null;
     if (auction.status === 'LIVE') {
@@ -246,6 +251,9 @@ router.get(
         started_at: auction.started_at || timing.startedAt,
         timing,
         liveState,
+        my_subscriber_status: mySubscriberStatus,
+        can_bid: mySubscriberStatus === 'NPS' && !isPrizedViewer,
+        spectator_only: isPrizedViewer,
       },
     });
   })
