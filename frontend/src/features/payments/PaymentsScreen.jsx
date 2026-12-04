@@ -15,6 +15,7 @@ import { Card } from '../../core/components/Card';
 import { Button } from '../../core/components/Button';
 import { Alert } from '../../core/components/CustomAlertModal';
 import { useAppStore } from '../../store/useAppStore';
+import { formatDate, DUE_DATE_PENDING_TEXT } from '../../core/utils/format';
 import {
   CreditCard,
   CheckCircle,
@@ -187,7 +188,9 @@ export const PaymentsScreen = () => {
                 <View style={[styles.dueTag, { backgroundColor: 'rgba(212, 175, 55, 0.15)', borderColor: 'rgba(212, 175, 55, 0.4)' }]}>
                   <Clock size={12} color="#D4AF37" />
                   <Text style={styles.dueTagText}>
-                    Due {dueChit.next_due_date}
+                    {dueChit.next_due_date
+                      ? `${dueChit.is_overdue ? 'Overdue · ' : 'Due '}${formatDate(dueChit.next_due_date)}`
+                      : DUE_DATE_PENDING_TEXT}
                   </Text>
                 </View>
               </View>

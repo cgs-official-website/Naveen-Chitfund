@@ -25,6 +25,7 @@ import { ChitDiscoveryScreen } from '../features/chits/ChitDiscoveryScreen';
 import { ChitDetailScreen } from '../features/chits/ChitDetailScreen';
 import { LiveAuctionScreen } from '../features/auction/LiveAuctionScreen';
 import { PaymentsScreen } from '../features/payments/PaymentsScreen';
+import { PassbookScreen } from '../features/passbook/PassbookScreen';
 import { SuretyScreen } from '../features/surety/SuretyScreen';
 import { NotificationsScreen } from '../features/notifications/NotificationsScreen';
 import { ProfileScreen } from '../features/profile/ProfileScreen';
@@ -252,10 +253,18 @@ export const RootNavigator = () => {
             }}
             onNavigateToPayments={() => setCurrentTab('payments')}
             onNavigateToDiscovery={() => setCurrentTab('discovery')}
+            onNavigateToPassbook={() => setCurrentTab('passbook')}
             onOpenDocs={() => {
               setSelectedChitGroupId('');
               setCurrentTab('chitDetail');
             }}
+          />
+        );
+      case 'passbook':
+        return (
+          <PassbookScreen
+            onBack={() => setCurrentTab('home')}
+            onNavigateToDiscovery={() => setCurrentTab('discovery')}
           />
         );
       case 'discovery':

@@ -64,8 +64,10 @@ export interface Subscription {
   chit_amount_paise?: number;
   installment_amount: number;
   installment_amount_paise?: number;
-  next_due_date: string;
+  next_due_date: string | null; // ISO date (YYYY-MM-DD) of the next unpaid installment, null if not scheduled yet
+  next_due_month: number | null;
   is_overdue: boolean;
+  total_paid: number;
   installments_paid: number;
   total_installments: number;
   total_dividend_earned: number;
@@ -610,8 +612,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         subscriber_status: s.subscriber_status,
         chit_amount: Number(s.chit_amount),
         installment_amount: Number(s.installment_amount),
-        next_due_date: '15th of month',
-        is_overdue: false,
+        next_due_date: s.next_due_date || null,
+        next_due_month: s.next_due_month ?? null,
+        is_overdue: Boolean(s.is_overdue),
+        total_paid: Number(s.total_paid || 0),
         installments_paid: Number(s.installments_paid || 0),
         total_installments: Number(s.duration_months || 20),
         total_dividend_earned: Number(s.total_dividend_earned || 0),
