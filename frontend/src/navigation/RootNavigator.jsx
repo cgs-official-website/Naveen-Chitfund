@@ -254,10 +254,6 @@ export const RootNavigator = () => {
             onNavigateToPayments={() => setCurrentTab('payments')}
             onNavigateToDiscovery={() => setCurrentTab('discovery')}
             onNavigateToPassbook={() => setCurrentTab('passbook')}
-            onOpenDocs={() => {
-              setSelectedChitGroupId('');
-              setCurrentTab('chitDetail');
-            }}
           />
         );
       case 'passbook':
@@ -341,7 +337,6 @@ export const RootNavigator = () => {
             onNavigateToChitDetail={() => { }}
             onNavigateToPayments={() => { }}
             onNavigateToDiscovery={() => { }}
-            onOpenDocs={() => { }}
           />
         );
     }

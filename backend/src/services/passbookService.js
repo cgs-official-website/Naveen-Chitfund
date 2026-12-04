@@ -83,20 +83,82 @@ export function dueDateFor(installmentRow, anchor) {
 }
 
 /**
- * Classify unpaid installments. `rows` must be ordered by month_number.
- * Returns the same rows with { due, status, canPay }.
+ * Classify installments. `rows` must be ordered by month_number.
+ * Returns the same rows with { due, uiStatus, canPay }.
+ *
+ * Payment window rule (what the subscriber is allowed to pay today):
+ *  - OVERDUE  : unpaid and due date already passed             -> open
+ *  - PENDING  : unpaid and due date falls in the CURRENT month -> open
+ *  - UPCOMING : due date falls in a LATER month                -> locked until that month starts
+ * Installments are always paid in order, so only the earliest unpaid one has canPay = true;
+ * paying it opens the next one only if that one is also overdue / due this month.
+ * An installment with no due date yet (no auction scheduled) is locked, except the very first
+ * installment of the chit which is open from the day the subscriber joins.
  */
 export function classifyInstallments(rows, anchor, today = todayIso()) {
+    const currentMonth = today.slice(0, 7); // YYYY-MM
     let firstUnpaidSeen = false;
     return rows.map((r) => {
         const due = dueDateFor(r, anchor);
         if (r.status === 'PAID') return { ...r, due, uiStatus: 'PAID', canPay: false };
         const isEarliestUnpaid = !firstUnpaidSeen;
         firstUnpaidSeen = true;
-        const overdue = due !== null && due < today;
-        const uiStatus = overdue ? 'OVERDUE' : isEarliestUnpaid ? 'PENDING' : 'UPCOMING';
-        return { ...r, due, uiStatus, canPay: isEarliestUnpaid };
+
+        let uiStatus;
+        let open;
+        if (due === null) {
+            open = isEarliestUnpaid && Number(r.month_number) === 1;
+            uiStatus = open ? 'PENDING' : 'UPCOMING';
+        } else if (due < today) {
+            uiStatus = 'OVERDUE';
+            open = true;
+        } else if (due.slice(0, 7) <= currentMonth) {
+            uiStatus = 'PENDING';
+            open = true;
+        } else {
+            uiStatus = 'UPCOMING';
+            open = false;
+        }
+        return { ...r, due, uiStatus, canPay: open && isEarliestUnpaid };
     });
+}
+
+const fmtMonthStart = (due) =>
+    new Date(`${due.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+    });
+
+/**
+ * Server-side guard used by the payment routes: throws 400 unless this installment is currently
+ * payable (overdue or due this month, and no earlier installment is still unpaid).
+ */
+export async function assertInstallmentPayable({ installmentId, subscriptionId, chitGroupId }) {
+    let groupId = chitGroupId;
+    if (!groupId) {
+        const sub = await query('SELECT chit_group_id FROM subscriptions WHERE id = $1', [subscriptionId]);
+        groupId = sub.rows[0]?.chit_group_id;
+    }
+    const anchors = groupId ? await loadFirstAuctionAnchors([groupId]) : {};
+    const { rows } = await query(
+        `SELECT id, month_number, status, due_date FROM installments
+     WHERE subscription_id = $1 ORDER BY month_number`,
+        [subscriptionId]
+    );
+    const target = classifyInstallments(rows, anchors[groupId]).find((i) => String(i.id) === String(installmentId));
+    if (!target || target.uiStatus === 'PAID' || target.canPay) return target || null;
+
+    if (target.uiStatus === 'UPCOMING') {
+        throw new ApiError(
+            400,
+            target.due
+                ? `Month ${target.month_number} is not open yet. You can pay it from ${fmtMonthStart(target.due)}.`
+                : `Month ${target.month_number} is not open yet.`
+        );
+    }
+    throw new ApiError(400, 'Please pay the earlier pending installment first.');
 }
 
 /**

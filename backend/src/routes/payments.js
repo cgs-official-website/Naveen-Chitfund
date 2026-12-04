@@ -7,6 +7,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, ApiError } from '../middleware/errorHandler.js';
 import { validateBody } from '../utils/validate.js';
 import { toPaise } from '../utils/money.js';
+import { assertInstallmentPayable } from '../services/passbookService.js';
 
 const router = express.Router();
 
@@ -54,6 +55,10 @@ router.post(
     if (installment.status === 'PAID') {
       throw new ApiError(400, 'Installment already paid');
     }
+    await assertInstallmentPayable({
+      installmentId: installment.id,
+      subscriptionId: installment.subscription_id,
+    });
 
     const amountPaise = installment.amount_due_paise
       ? Number(installment.amount_due_paise)
@@ -126,6 +131,12 @@ router.post(
     if (installment.status === 'PAID') {
       throw new ApiError(400, 'Installment is already paid');
     }
+    // Only overdue installments and the current month's installment can be paid
+    await assertInstallmentPayable({
+      installmentId: installment.id,
+      subscriptionId: installment.subscription_id || installment.sub_id,
+      chitGroupId: installment.chit_group_id,
+    });
 
     const amountNum = Number(installment.amount_due);
     const amountPaise = installment.amount_due_paise

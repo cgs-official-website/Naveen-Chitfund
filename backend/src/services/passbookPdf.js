@@ -165,13 +165,26 @@ function table(doc, columns, rows, { emptyText = 'No records yet.', highlight } 
         if (hl) doc.rect(x0, y, w, rowH).fill('#FFF6D8');
         let cx = x0;
         columns.forEach((c, i) => {
-            const text = c.format ? c.format(row) : String(row[c.key] ?? '—');
+            let text = c.format ? c.format(row) : String(row[c.key] ?? '—');
             const color = (c.color && c.color(row)) || INK;
-            doc.fillColor(color).font(c.bold || hl ? 'semibold' : 'regular').fontSize(8.5).text(text, cx + 5, y + 5.5, {
-                width: widths[i] - 10,
+            const fontName = c.bold || hl ? 'semibold' : 'regular';
+            const indent = c.indent || 0;
+            const avail = widths[i] - 10 - indent;
+            let size = 8.5;
+            if (c.fit) {
+                // keep long values (payment references) on ONE line: shrink the font, then truncate
+                doc.font(fontName);
+                while (size > 6 && doc.fontSize(size).widthOfString(text) > avail) size -= 0.25;
+                if (doc.fontSize(size).widthOfString(text) > avail) {
+                    while (text.length > 1 && doc.widthOfString(`${text}…`) > avail) text = text.slice(0, -1);
+                    text = `${text}…`;
+                }
+            }
+            doc.fillColor(color).font(fontName).fontSize(size).text(text, cx + 5 + indent, y + 5.5 + (8.5 - size) / 2, {
+                width: c.fit ? avail + 4 : avail,
                 align: c.align || 'left',
                 lineBreak: false,
-                ellipsis: true,
+                ellipsis: !c.fit,
             });
             cx += widths[i];
         });
@@ -251,11 +264,11 @@ export async function renderStatementPdf(pb) {
     table(
         doc,
         [
-            { key: 'receipt_no', label: 'RECEIPT NO.', width: 0.32 },
-            { key: 'month', label: 'MONTH', width: 0.1, format: (r) => (r.month ? `M${r.month}` : '—') },
-            { key: 'paid_at', label: 'DATE', width: 0.2, format: (r) => fmtDate(r.paid_at) },
-            { key: 'amount', label: 'AMOUNT', width: 0.16, align: 'right', format: (r) => inr(r.amount) },
-            { key: 'reference', label: 'REFERENCE', width: 0.22, format: (r) => r.reference || '—' },
+            { key: 'receipt_no', label: 'RECEIPT NO.', width: 0.26, fit: true },
+            { key: 'month', label: 'MONTH', width: 0.08, format: (r) => (r.month ? `M${r.month}` : '—') },
+            { key: 'paid_at', label: 'DATE', width: 0.14, format: (r) => fmtDate(r.paid_at) },
+            { key: 'amount', label: 'AMOUNT', width: 0.13, align: 'right', format: (r) => inr(r.amount) },
+            { key: 'reference', label: 'REFERENCE', width: 0.39, indent: 12, fit: true, format: (r) => r.reference || '—' },
         ],
         pb.receipts,
         { emptyText: 'No successful payments recorded yet.' }
