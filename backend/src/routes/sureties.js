@@ -9,9 +9,13 @@ import { toPaise, toRupees } from '../utils/money.js';
 const router = express.Router();
 
 const addGuarantorSchema = z.object({
-  fullName: z.string().min(2),
-  phone: z.string().min(10),
-  panNumber: z.string().optional(),
+  fullName: z.string().trim().min(2, 'Guarantor name is required'),
+  phone: z.string().regex(/^\d{10}$/, 'Guarantor mobile must be exactly 10 digits'),
+  panNumber: z
+    .string()
+    .regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'PAN must look like ABCDE1234F')
+    .optional()
+    .or(z.literal('')),
   relationship: z.string().optional(),
   monthlyIncomePaise: z.number().int().positive().optional(),
   cibilScore: z.number().int().min(300).max(900).optional(),
@@ -23,6 +27,32 @@ const disburseSchema = z.object({
   bankBeneficiaryName: z.string().min(2),
   paymentMode: z.enum(['RTGS', 'NEFT', 'IMPS', 'CHEQUE']).default('RTGS'),
 });
+
+// Bank details the winner must give while submitting the surety package
+const submitSuretySchema = z.object({
+  bankAccountNumber: z.string().regex(/^\d{9,18}$/, 'Bank account number must be 9 to 18 digits'),
+  bankIfsc: z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC must look like SBIN0001234'),
+  bankBeneficiaryName: z.string().trim().min(2, 'Account holder name is required'),
+});
+
+const MIN_CO_GUARANTORS = 2; // Chit Funds Act 1982, Section 31
+
+// Loads a surety and makes sure the logged-in user owns it (admins may access any)
+async function loadOwnedSurety(suretyId, req) {
+  const r = await query(
+    `SELECT s.*, sub.user_id, sub.subscriber_status
+     FROM sureties s
+     JOIN subscriptions sub ON sub.id = s.subscription_id
+     WHERE s.id = $1`,
+    [suretyId]
+  );
+  if (!r.rows.length) throw new ApiError(404, 'Surety record not found');
+  const item = r.rows[0];
+  if (req.user.role !== 'admin' && item.user_id !== req.user.userId) {
+    throw new ApiError(403, 'You can only manage your own surety package');
+  }
+  return item;
+}
 
 // GET /api/v1/sureties/mine (auth'd user) — returns active prize money claim & surety package
 router.get(
@@ -74,13 +104,23 @@ router.get(
       guarantors = gRes.rows;
     } else {
       // Auto-initialize surety record if not yet created
-      const newSuretyRes = await query(
+      // ON CONFLICT keeps this safe when the app calls /mine several times at once
+      await query(
         `INSERT INTO sureties (subscription_id, auction_id, surety_type, status)
          VALUES ($1, $2, 'CO_GUARANTORS', 'PENDING')
-         RETURNING *`,
+         ON CONFLICT (subscription_id) DO NOTHING`,
         [sub.subscription_id, sub.auction_id]
       );
-      surety = newSuretyRes.rows[0];
+      const reload = await query(
+        `SELECT * FROM sureties WHERE subscription_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [sub.subscription_id]
+      );
+      surety = reload.rows[0];
+      const gRes2 = await query(
+        `SELECT * FROM guarantors WHERE surety_id = $1 ORDER BY created_at ASC`,
+        [surety.id]
+      );
+      guarantors = gRes2.rows;
     }
 
     // 3. Fetch disbursal record if any
@@ -124,8 +164,24 @@ router.post(
     const suretyId = req.params.id;
     const { fullName, phone, panNumber, relationship, monthlyIncomePaise, cibilScore } = req.body;
 
-    const suretyRes = await query('SELECT * FROM sureties WHERE id = $1', [suretyId]);
-    if (!suretyRes.rows.length) throw new ApiError(404, 'Surety record not found');
+    const surety = await loadOwnedSurety(suretyId, req);
+    if (!['PENDING', 'REJECTED'].includes(surety.status)) {
+      throw new ApiError(400, 'Package already submitted. Guarantors can no longer be changed.');
+    }
+
+    const userRes = await query('SELECT phone FROM users WHERE id = $1', [surety.user_id]);
+    const ownDigits = String(userRes.rows[0]?.phone || '').replace(/\D/g, '').slice(-10);
+    if (ownDigits && ownDigits === phone) {
+      throw new ApiError(400, 'You cannot add yourself as your own co-guarantor');
+    }
+
+    const dup = await query(
+      'SELECT 1 FROM guarantors WHERE surety_id = $1 AND phone = $2 LIMIT 1',
+      [suretyId, phone]
+    );
+    if (dup.rows.length) {
+      throw new ApiError(400, 'This mobile number is already added as a co-guarantor');
+    }
 
     const { rows } = await query(
       `INSERT INTO guarantors (surety_id, full_name, phone, pan_number, relationship, monthly_income_paise, cibil_score, signature_verified, verification_status)
@@ -148,18 +204,54 @@ router.post(
 );
 
 // POST /api/v1/sureties/:id/submit (auth'd user) — submit completed surety package for review
+// Rules: >= 2 co-guarantors (Sec. 31), >= 1 supporting document, valid bank details.
 router.post(
   '/:id/submit',
   requireAuth,
+  validateBody(submitSuretySchema),
   asyncHandler(async (req, res) => {
     const suretyId = req.params.id;
+    const { bankAccountNumber, bankIfsc, bankBeneficiaryName } = req.body;
 
-    const suretyRes = await query('SELECT * FROM sureties WHERE id = $1', [suretyId]);
-    if (!suretyRes.rows.length) throw new ApiError(404, 'Surety record not found');
+    const surety = await loadOwnedSurety(suretyId, req);
+
+    if (surety.subscriber_status !== 'SB') {
+      throw new ApiError(400, 'Surety can be submitted only by a Successful Bidder (SB).');
+    }
+    if (!['PENDING', 'REJECTED'].includes(surety.status)) {
+      throw new ApiError(400, `Package already ${surety.status.toLowerCase()}.`);
+    }
+
+    const gRes = await query(
+      'SELECT COUNT(DISTINCT phone)::int AS n FROM guarantors WHERE surety_id = $1',
+      [suretyId]
+    );
+    if (gRes.rows[0].n < MIN_CO_GUARANTORS) {
+      throw new ApiError(
+        400,
+        `Minimum ${MIN_CO_GUARANTORS} co-guarantors are required under Chit Funds Act § 31 (added: ${gRes.rows[0].n}).`
+      );
+    }
+
+    const dRes = await query(
+      'SELECT COUNT(*)::int AS n FROM guarantor_documents WHERE surety_id = $1',
+      [suretyId]
+    );
+    if (dRes.rows[0].n < 1) {
+      throw new ApiError(400, 'Upload at least one guarantor / collateral document before submitting.');
+    }
 
     const { rows } = await query(
-      `UPDATE sureties SET status = 'SUBMITTED', updated_at = now() WHERE id = $1 RETURNING *`,
-      [suretyId]
+      `UPDATE sureties
+       SET status = 'SUBMITTED',
+           bank_account_number = $2,
+           bank_ifsc = $3,
+           bank_beneficiary_name = $4,
+           submitted_at = now(),
+           rejection_reason = NULL,
+           updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [suretyId, bankAccountNumber, bankIfsc, bankBeneficiaryName]
     );
 
     await logAuditEvent(null, {
@@ -168,6 +260,7 @@ router.post(
       entityType: 'sureties',
       entityId: suretyId,
       afterState: rows[0],
+      metadata: { guarantors: gRes.rows[0].n, documents: dRes.rows[0].n },
     });
 
     res.json({ success: true, data: rows[0] });
@@ -212,9 +305,12 @@ router.post(
          subscription_id, auction_id, surety_id, gross_amount_paise, discount_amount_paise,
          foreman_commission_paise, net_payout_paise, payment_mode, bank_account_number, bank_ifsc,
          bank_beneficiary_name, status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'RTGS', 'PENDING_ENTRY', 'PENDING_IFSC', 'BENEFICIARY', 'PENDING')
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'RTGS', $8, $9, $10, 'PENDING')
        ON CONFLICT (auction_id) DO UPDATE
-       SET surety_id = EXCLUDED.surety_id, status = 'PENDING'`,
+       SET surety_id = EXCLUDED.surety_id, status = 'PENDING',
+           bank_account_number = EXCLUDED.bank_account_number,
+           bank_ifsc = EXCLUDED.bank_ifsc,
+           bank_beneficiary_name = EXCLUDED.bank_beneficiary_name`,
       [
         item.subscription_id,
         item.auction_id,
@@ -223,6 +319,9 @@ router.post(
         discountPaise,
         commissionPaise,
         netPayoutPaise,
+        item.bank_account_number || 'PENDING_ENTRY',
+        item.bank_ifsc || 'PENDING_IFSC',
+        item.bank_beneficiary_name || 'BENEFICIARY',
       ]
     );
 
@@ -242,6 +341,7 @@ router.post(
 router.post(
   '/:id/disburse',
   requireAuth,
+  requireRole('admin'), // winners can NOT release their own prize; Foreman / Superadmin only
   validateBody(disburseSchema),
   asyncHandler(async (req, res) => {
     const suretyId = req.params.id;

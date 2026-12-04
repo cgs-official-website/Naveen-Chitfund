@@ -209,7 +209,7 @@ export const SuretiesPage = () => {
             <button
               onClick={() => {
                 setDisburseError('');
-                setBeneficiary(item.subscriber_name || '');
+                setBeneficiary(item.bank_beneficiary_name || item.subscriber_name || '');
                 setAccountNo(item.bank_account_number || '');
                 setIfsc(item.bank_ifsc || '');
                 setDisburseTarget(item);

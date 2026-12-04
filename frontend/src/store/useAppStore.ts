@@ -370,7 +370,10 @@ interface AppState {
       cibilScore?: number;
     }
   ) => Promise<{ success: boolean; error?: string }>;
-  submitSuretyPackage: (suretyId: string) => Promise<{ success: boolean; error?: string }>;
+  submitSuretyPackage: (
+    suretyId: string,
+    bankDetails: { bankAccountNumber: string; bankIfsc: string; bankBeneficiaryName: string }
+  ) => Promise<{ success: boolean; error?: string }>;
   disbursePrizePayout: (
     suretyId: string,
     bankDetails: {
@@ -976,9 +979,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  submitSuretyPackage: async (suretyId) => {
+  submitSuretyPackage: async (suretyId, bankDetails) => {
     try {
-      await apiClient.post(`/sureties/${suretyId}/submit`);
+      await apiClient.post(`/sureties/${suretyId}/submit`, bankDetails);
       await get().fetchActivePrizeClaim();
       return { success: true };
     } catch (err: any) {

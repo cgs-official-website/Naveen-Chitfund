@@ -202,9 +202,12 @@ router.post(
          subscription_id, auction_id, surety_id, gross_amount_paise, discount_amount_paise,
          foreman_commission_paise, net_payout_paise, payment_mode, bank_account_number, bank_ifsc,
          bank_beneficiary_name, status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'RTGS', 'PENDING_ENTRY', 'PENDING_IFSC', 'BENEFICIARY', 'PENDING')
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'RTGS', $8, $9, $10, 'PENDING')
        ON CONFLICT (auction_id) DO UPDATE
-       SET surety_id = EXCLUDED.surety_id, status = 'PENDING'`,
+       SET surety_id = EXCLUDED.surety_id, status = 'PENDING',
+           bank_account_number = EXCLUDED.bank_account_number,
+           bank_ifsc = EXCLUDED.bank_ifsc,
+           bank_beneficiary_name = EXCLUDED.bank_beneficiary_name`,
       [
         item.subscription_id,
         item.auction_id,
@@ -213,6 +216,9 @@ router.post(
         discountPaise,
         commissionPaise,
         netPayoutPaise,
+        item.bank_account_number || 'PENDING_ENTRY',
+        item.bank_ifsc || 'PENDING_IFSC',
+        item.bank_beneficiary_name || 'BENEFICIARY',
       ]
     );
 

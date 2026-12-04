@@ -4,7 +4,7 @@ import { query, logAuditEvent } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { asyncHandler, ApiError } from '../middleware/errorHandler.js';
 import { validateBody } from '../utils/validate.js';
-import { generateSignature, deleteAsset } from '../services/cloudinary.js';
+import { generateSignature, deleteAsset, isCloudinaryConfigured } from '../services/cloudinary.js';
 
 const router = express.Router();
 
@@ -59,6 +59,27 @@ router.post(
     const timestamp = Math.round(Date.now() / 1000);
     const userId = req.user.userId;
     const folder = req.body.folder || `chittech/documents/${userId}`;
+
+    // Cloudinary keys missing on the server: fail with a clear message in production,
+    // hand out a clearly-marked mock signature in local development.
+    if (!isCloudinaryConfigured()) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new ApiError(
+          503,
+          'Document storage is not configured on the server. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET.'
+        );
+      }
+      return res.json({
+        success: true,
+        data: {
+          signature: 'dev-mock-signature',
+          timestamp,
+          apiKey: 'dev_api_key_placeholder',
+          cloudName: 'chittech-dev',
+          folder,
+        },
+      });
+    }
 
     const paramsToSign = {
       timestamp,
@@ -119,6 +140,10 @@ router.post(
     const surety = suretyRes.rows[0];
     if (req.user.role !== 'admin' && surety.user_id !== req.user.userId) {
       throw new ApiError(403, 'You do not have permission to upload documents for this surety package');
+    }
+
+    if (req.user.role !== 'admin' && !['PENDING', 'REJECTED'].includes(surety.status)) {
+      throw new ApiError(400, 'Package already submitted. Documents can no longer be added.');
     }
 
     // If guarantorId provided, verify it belongs to this surety

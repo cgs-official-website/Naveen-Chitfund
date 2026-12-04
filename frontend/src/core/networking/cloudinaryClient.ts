@@ -21,12 +21,12 @@ export interface RegisterDocumentPayload {
   suretyId: string;
   guarantorId?: string | null;
   documentType:
-    | 'SALARY_SLIP'
-    | 'FDR_CERTIFICATE'
-    | 'PROPERTY_DEED'
-    | 'PAN_CARD'
-    | 'IDENTITY_PROOF'
-    | 'OTHER';
+  | 'SALARY_SLIP'
+  | 'FDR_CERTIFICATE'
+  | 'PROPERTY_DEED'
+  | 'PAN_CARD'
+  | 'IDENTITY_PROOF'
+  | 'OTHER';
   title?: string;
   fileUrl: string;
   cloudinaryPublicId: string;
@@ -63,6 +63,20 @@ export async function uploadDirectToCloudinary(
 ): Promise<CloudinaryUploadResult> {
   const uploadUrl = `https://api.cloudinary.com/v1_1/${signedParams.cloudName}/auto/upload`;
 
+  // Local development only: the backend hands out a placeholder key when Cloudinary
+  // is not configured. In that case skip the network call and use a mock record.
+  if (signedParams.apiKey.includes('placeholder') || signedParams.apiKey.includes('test_api_key')) {
+    const mockPublicId = `${signedParams.folder}/doc_${Date.now()}`;
+    return {
+      secure_url: `https://res.cloudinary.com/${signedParams.cloudName}/raw/upload/${mockPublicId}.pdf`,
+      public_id: mockPublicId,
+      format: 'pdf',
+      bytes: file?.size || 0,
+      resource_type: 'raw',
+      created_at: new Date().toISOString(),
+    };
+  }
+
   const formData = new FormData();
   formData.append('api_key', signedParams.apiKey);
   formData.append('timestamp', String(signedParams.timestamp));
@@ -74,7 +88,7 @@ export async function uploadDirectToCloudinary(
     formData.append('file', {
       uri: file.uri,
       name: file.name || 'document.pdf',
-      type: file.type || 'application/pdf',
+      type: file.type || file.mimeType || 'application/pdf',
     } as any);
   } else if (file instanceof Blob || (typeof File !== 'undefined' && file instanceof File)) {
     formData.append('file', file);
@@ -105,24 +119,10 @@ export async function uploadDirectToCloudinary(
       created_at: data.created_at,
     };
   } catch (err: any) {
-    // If running in development sandbox with placeholder API keys or offline:
-    const isDevPlaceholder =
-      signedParams.apiKey.includes('placeholder') ||
-      signedParams.apiKey.includes('test_api_key');
-
-    if (isDevPlaceholder || err.message?.includes('Network request failed') || err.message?.includes('Failed to fetch')) {
-      const fallbackPublicId = `${signedParams.folder}/doc_${Date.now()}`;
-      const fallbackUrl = `https://res.cloudinary.com/${signedParams.cloudName}/image/upload/v1726480000/${fallbackPublicId}.pdf`;
-      return {
-        secure_url: fallbackUrl,
-        public_id: fallbackPublicId,
-        format: 'pdf',
-        bytes: 145000,
-        resource_type: 'raw',
-        created_at: new Date().toISOString(),
-      };
+    // Never fake a successful upload: a fake record would look "uploaded" but have no real file.
+    if (err?.message?.includes('Network request failed') || err?.message?.includes('Failed to fetch')) {
+      throw new Error('Network error while uploading. Check your internet connection and try again.');
     }
-
     throw err;
   }
 }

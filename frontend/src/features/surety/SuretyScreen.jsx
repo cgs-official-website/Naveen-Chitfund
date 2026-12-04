@@ -47,7 +47,6 @@ export const SuretyScreen = () => {
     fetchActivePrizeClaim,
     fetchActiveChits,
     submitSuretyPackage,
-    disbursePrizePayout,
     addGuarantor,
     suretyDocuments,
     suretyDocumentsLoading,
@@ -57,19 +56,19 @@ export const SuretyScreen = () => {
   } = useAppStore();
 
   const [refreshing, setRefreshing] = useState(false);
-  const [bankAccount, setBankAccount] = useState('HDFC00018274921');
-  const [bankIfsc, setBankIfsc] = useState('HDFC0000123');
-  const [beneficiaryName, setBeneficiaryName] = useState(user?.full_name || 'Subscriber');
+  // Bank details start EMPTY (placeholders only). After the package is submitted the
+  // saved, real details are shown read-only (see savedBank below).
+  const [bankAccount, setBankAccount] = useState('');
+  const [bankIfsc, setBankIfsc] = useState('');
+  const [beneficiaryName, setBeneficiaryName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDisbursing, setIsDisbursing] = useState(false);
-  const [disbursalSuccessModal, setDisbursalSuccessModal] = useState(false);
-  const [lastDisbursalUtr, setLastDisbursalUtr] = useState('');
 
   // Add guarantor modal state
   const [showAddGuarantorModal, setShowAddGuarantorModal] = useState(false);
   const [newGName, setNewGName] = useState('');
   const [newGPhone, setNewGPhone] = useState('');
   const [newGPan, setNewGPan] = useState('');
+  const [isSavingGuarantor, setIsSavingGuarantor] = useState(false);
 
   // Document upload modal state
   const [showAddDocModal, setShowAddDocModal] = useState(false);
@@ -77,6 +76,7 @@ export const SuretyScreen = () => {
   const [newDocGuarantorId, setNewDocGuarantorId] = useState('');
   const [newDocTitle, setNewDocTitle] = useState('');
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+  const [pickedFile, setPickedFile] = useState(null); // { uri, name, mimeType, size }
 
   useEffect(() => {
     fetchActivePrizeClaim();
@@ -91,66 +91,131 @@ export const SuretyScreen = () => {
 
   const claim = activePrizeClaim;
 
-  const handleSubmitSurety = async () => {
+  const handleSubmitSurety = () => {
     if (!claim?.surety?.id) return;
-    setIsSubmitting(true);
-    try {
-      const res = await submitSuretyPackage(claim.surety.id);
-      if (res.success) {
-        Alert.alert(
-          'Surety Package Submitted',
-          'Your statutory surety instruments and co-guarantor verifications have been submitted to the Foreman for Form XIV review.'
-        );
-      } else {
-        Alert.alert('Submission Error', res.error || 'Could not submit surety package');
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleDisbursePayout = async () => {
-    if (!claim?.surety?.id) return;
-    if (!bankAccount || !bankIfsc) {
-      Alert.alert('Missing Details', 'Please enter a valid bank account number and IFSC code.');
+    if (!canSubmit) {
+      Alert.alert('Incomplete Package', 'Complete all items in the checklist before submitting.');
       return;
     }
-
-    setIsDisbursing(true);
-    try {
-      const res = await disbursePrizePayout(claim.surety.id, {
-        bankAccountNumber: bankAccount,
-        bankIfsc,
-        bankBeneficiaryName: beneficiaryName,
-        paymentMode: 'RTGS',
-      });
-      if (res.success) {
-        setLastDisbursalUtr(`UTR${Date.now().toString().slice(-8)}`);
-        setDisbursalSuccessModal(true);
-      } else {
-        Alert.alert('Disbursal Error', res.error || 'Failed to trigger RTGS disbursal');
-      }
-    } finally {
-      setIsDisbursing(false);
-    }
+    Alert.alert(
+      'Submit Surety Package?',
+      'Once submitted, guarantors, documents and bank details are locked and sent to the Foreman for approval.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Submit',
+          onPress: async () => {
+            setIsSubmitting(true);
+            try {
+              const res = await submitSuretyPackage(claim.surety.id, {
+                bankAccountNumber: bankAccount.trim(),
+                bankIfsc: bankIfsc.trim().toUpperCase(),
+                bankBeneficiaryName: beneficiaryName.trim(),
+              });
+              if (res.success) {
+                Alert.alert(
+                  'Surety Package Submitted',
+                  'Your package has been sent to the Foreman. You will see the approval and disbursal status here.'
+                );
+              } else {
+                Alert.alert('Submission Error', res.error || 'Could not submit surety package');
+              }
+            } finally {
+              setIsSubmitting(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleAddGuarantorSubmit = async () => {
-    if (!newGName || !newGPhone) {
-      Alert.alert('Incomplete', 'Please provide at least Name and Phone number.');
+    const name = newGName.trim();
+    const phone = newGPhone.replace(/\D/g, '');
+    const pan = newGPan.trim().toUpperCase();
+
+    if (name.length < 2) {
+      Alert.alert('Incomplete', 'Please enter the guarantor full name.');
       return;
     }
-    if (claim?.surety?.id) {
-      await addGuarantor(claim.surety.id, {
-        fullName: newGName,
-        phone: newGPhone,
-        panNumber: newGPan,
-      });
+    if (!/^\d{10}$/.test(phone)) {
+      Alert.alert('Invalid Mobile', 'Mobile number must be exactly 10 digits.');
+      return;
     }
-    setNewGName('');
-    setNewGPhone('');
-    setNewGPan('');
-    setShowAddGuarantorModal(false);
+    if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
+      Alert.alert('Invalid PAN', 'PAN must look like ABCDE1234F.');
+      return;
+    }
+    const ownPhone = String(user?.phone || '').replace(/\D/g, '').slice(-10);
+    if (ownPhone && ownPhone === phone) {
+      Alert.alert('Not Allowed', 'You cannot add yourself as your own co-guarantor.');
+      return;
+    }
+    if (guarantorList.some((g) => String(g.phone).replace(/\D/g, '').slice(-10) === phone)) {
+      Alert.alert('Duplicate', 'This mobile number is already added as a co-guarantor.');
+      return;
+    }
+    if (!claim?.surety?.id) return;
+
+    setIsSavingGuarantor(true);
+    try {
+      const res = await addGuarantor(claim.surety.id, {
+        fullName: name,
+        phone,
+        ...(pan ? { panNumber: pan } : {}),
+      });
+      if (!res.success) {
+        Alert.alert('Could not add guarantor', res.error || 'Please try again.');
+        return;
+      }
+      setNewGName('');
+      setNewGPhone('');
+      setNewGPan('');
+      setShowAddGuarantorModal(false);
+    } finally {
+      setIsSavingGuarantor(false);
+    }
+  };
+
+  // Opens the phone's file picker (PDF or image). Needs the expo-document-picker package.
+  const handlePickFile = async () => {
+    let DocumentPicker = null;
+    try {
+      // eslint-disable-next-line global-require
+      DocumentPicker = require('expo-document-picker');
+    } catch (e) {
+      DocumentPicker = null;
+    }
+    if (!DocumentPicker || typeof DocumentPicker.getDocumentAsync !== 'function') {
+      Alert.alert(
+        'File picker not available',
+        'Install it with: npx expo install expo-document-picker  and then rebuild the app (npx expo run:android).'
+      );
+      return;
+    }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const asset = result.assets && result.assets[0];
+      if (!asset?.uri) return;
+      if (asset.size && asset.size > 10 * 1024 * 1024) {
+        Alert.alert('File too large', 'Please choose a file smaller than 10 MB.');
+        return;
+      }
+      setPickedFile({
+        uri: asset.uri,
+        name: asset.name || `document_${Date.now()}`,
+        mimeType: asset.mimeType || 'application/pdf',
+        size: asset.size || 0,
+        file: asset.file, // present on web
+      });
+    } catch (err) {
+      Alert.alert('Could not open file picker', err?.message || 'Please try again.');
+    }
   };
 
   const handleUploadDocumentSubmit = async () => {
@@ -158,32 +223,33 @@ export const SuretyScreen = () => {
       Alert.alert('No Active Claim', 'Active prized subscription surety package required.');
       return;
     }
+    if (!pickedFile) {
+      Alert.alert('Choose a file', 'Tap the file box and select a PDF or image first.');
+      return;
+    }
 
     setIsUploadingDoc(true);
     try {
-      const simulatedFileName = `${newDocType.toLowerCase()}_${Date.now()}.pdf`;
       const res = await uploadSuretyDocument({
         suretyId: claim.surety.id,
         guarantorId: newDocGuarantorId || null,
         documentType: newDocType,
-        title: newDocTitle || `${newDocType.replace(/_/g, ' ')} Document`,
-        file: {
-          uri: `file:///chittech/uploads/${simulatedFileName}`,
-          name: simulatedFileName,
-          type: 'application/pdf',
+        title: newDocTitle.trim() || `${newDocType.replace(/_/g, ' ')} Document`,
+        file: pickedFile.file || {
+          uri: pickedFile.uri,
+          name: pickedFile.name,
+          type: pickedFile.mimeType,
         },
-        fileSizeBytes: 185000,
-        mimeType: 'application/pdf',
+        fileSizeBytes: pickedFile.size || undefined,
+        mimeType: pickedFile.mimeType,
       });
 
       if (res.success) {
-        Alert.alert(
-          'Document Uploaded to Cloudinary',
-          'Your statutory surety document has been securely stored on Cloudinary CDN and registered for Foreman review.'
-        );
         setShowAddDocModal(false);
         setNewDocTitle('');
         setNewDocGuarantorId('');
+        setPickedFile(null);
+        Alert.alert('Document Uploaded', 'Your document is saved with the surety package.');
       } else {
         Alert.alert('Upload Failed', res.error || 'Could not upload document');
       }
@@ -227,6 +293,37 @@ export const SuretyScreen = () => {
       : (claim?.surety?.documents && claim.surety.documents.length > 0)
         ? claim.surety.documents
         : [];
+
+  // ── Submission rules (Chit Funds Act § 31) ──
+  const MIN_GUARANTORS = 2;
+  const guarantorList = claim?.surety?.guarantors || [];
+  const guarantorCount = new Set(guarantorList.map((g) => String(g.phone))).size;
+  const hasMinGuarantors = guarantorCount >= MIN_GUARANTORS;
+  const hasDocuments = displayDocuments.length >= 1;
+  const bankAccountOk = /^\d{9,18}$/.test(bankAccount.trim());
+  const bankIfscOk = /^[A-Z]{4}0[A-Z0-9]{6}$/.test(bankIfsc.trim().toUpperCase());
+  const beneficiaryOk = beneficiaryName.trim().length >= 2;
+  const hasBankDetails = bankAccountOk && bankIfscOk && beneficiaryOk;
+  const canSubmit = hasMinGuarantors && hasDocuments && hasBankDetails;
+  const isRejected = claim?.surety?.status === 'REJECTED';
+
+  // Bank details saved by the server (shown read-only once submitted)
+  const realBank = (v) => (v && !String(v).startsWith('PENDING') ? String(v) : '');
+  const savedBank = {
+    account: realBank(claim?.disbursal?.bank_account_number) || realBank(claim?.surety?.bank_account_number),
+    ifsc: realBank(claim?.disbursal?.bank_ifsc) || realBank(claim?.surety?.bank_ifsc),
+    name: realBank(claim?.disbursal?.bank_beneficiary_name) || realBank(claim?.surety?.bank_beneficiary_name),
+  };
+
+  // If the Foreman rejected the package, pre-fill the saved bank details so the winner only fixes what is wrong
+  useEffect(() => {
+    if (isRejected && !bankAccount && !bankIfsc && !beneficiaryName) {
+      setBankAccount(realBank(claim?.surety?.bank_account_number));
+      setBankIfsc(realBank(claim?.surety?.bank_ifsc));
+      setBeneficiaryName(realBank(claim?.surety?.bank_beneficiary_name));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRejected]);
 
   return (
     <ScrollView
@@ -359,7 +456,9 @@ export const SuretyScreen = () => {
                   {
                     backgroundColor: isSubmitted
                       ? theme.semantic.success
-                      : theme.gold.accent,
+                      : isRejected
+                        ? theme.semantic.error
+                        : theme.gold.accent,
                   },
                 ]}
               >
@@ -370,7 +469,11 @@ export const SuretyScreen = () => {
                   2. Statutory Surety & Co-Guarantors
                 </Text>
                 <Text style={[typography.caption, { color: theme.text.secondary }]}>
-                  {isSubmitted ? 'Package Submitted for Review' : 'In Progress · 2 Salaried Guarantors Required'}
+                  {isSubmitted
+                    ? 'Package Submitted for Review'
+                    : isRejected
+                      ? 'Rejected by Foreman · update and resubmit'
+                      : 'In Progress · 2 Co-Guarantors, Documents & Bank Details'}
                 </Text>
               </View>
             </View>
@@ -417,7 +520,7 @@ export const SuretyScreen = () => {
                   {isApproved
                     ? 'Sureties Approved by Foreman'
                     : isSubmitted
-                      ? 'Awaiting Foreman Signature & Minutes Filing'
+                      ? 'Awaiting Foreman Approval'
                       : 'Pending Surety Submission'}
                 </Text>
               </View>
@@ -465,7 +568,7 @@ export const SuretyScreen = () => {
                   {isPrized
                     ? 'Disbursal Credited via RTGS · Status: Prized Subscriber (PS)'
                     : isApproved
-                      ? 'Ready for RTGS Disbursal Transfer'
+                      ? 'Approved · Awaiting RTGS Disbursal by Foreman'
                       : 'Scheduled upon Foreman approval'}
                 </Text>
               </View>
@@ -498,22 +601,28 @@ export const SuretyScreen = () => {
               <Text style={[typography.h3, { color: theme.text.primary, flex: 1, flexShrink: 1, marginRight: 10 }]}>
                 Co-Guarantor Verification (Section 31)
               </Text>
-              <TouchableOpacity
-                onPress={() => setShowAddGuarantorModal(true)}
-                style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: theme.maroon.primary, flexShrink: 0 }}
-              >
-                <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
-                  + Add Guarantor
-                </Text>
-              </TouchableOpacity>
+              {!isSubmitted && (
+                <TouchableOpacity
+                  onPress={() => setShowAddGuarantorModal(true)}
+                  style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: theme.maroon.primary, flexShrink: 0 }}
+                >
+                  <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
+                    + Add Guarantor
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
-            {(claim.surety.guarantors || []).length === 0 ? (
+            <Text style={[typography.caption, { color: hasMinGuarantors ? theme.semantic.success : theme.text.secondary, fontWeight: '700', marginTop: 6 }]}>
+              {guarantorCount} / {MIN_GUARANTORS} co-guarantors added (minimum {MIN_GUARANTORS} required under § 31)
+            </Text>
+
+            {guarantorList.length === 0 ? (
               <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 8 }]}>
                 No guarantors attached yet. Two co-guarantors required under Chit Funds Act § 31.
               </Text>
             ) : (
-              (claim.surety.guarantors || []).map((g) => (
+              guarantorList.map((g) => (
                 <View key={g.id || g.full_name} style={[styles.guarantorItem, { borderColor: theme.surface.border }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={[typography.bodyMedium, { color: theme.text.primary, fontWeight: '600' }]}>
@@ -543,19 +652,22 @@ export const SuretyScreen = () => {
                   Guarantor & Collateral Documents
                 </Text>
               </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setNewDocTitle('');
-                  setNewDocType('SALARY_SLIP');
-                  setNewDocGuarantorId(claim?.surety?.guarantors?.[0]?.id || '');
-                  setShowAddDocModal(true);
-                }}
-                style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: theme.maroon.primary, flexShrink: 0 }}
-              >
-                <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
-                  + Upload Document
-                </Text>
-              </TouchableOpacity>
+              {!isSubmitted && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setNewDocTitle('');
+                    setNewDocType('SALARY_SLIP');
+                    setNewDocGuarantorId('');
+                    setPickedFile(null);
+                    setShowAddDocModal(true);
+                  }}
+                  style={{ paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: theme.maroon.primary, flexShrink: 0 }}
+                >
+                  <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
+                    + Upload Document
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             <Text style={[typography.bodySmall, { color: theme.text.secondary, marginTop: 4 }]}>
@@ -637,7 +749,7 @@ export const SuretyScreen = () => {
                       >
                         <ExternalLink size={15} color={theme.text.primary} />
                       </TouchableOpacity>
-                      {!isApproved && (
+                      {!isSubmitted && (
                         <TouchableOpacity
                           onPress={() => handleDeleteDoc(doc.id)}
                           style={[styles.actionIconBtn, { backgroundColor: theme.surface.base, marginLeft: 6 }]}
@@ -658,60 +770,127 @@ export const SuretyScreen = () => {
               Designated Bank Disbursal Account
             </Text>
             <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
-              Prize amount will be credited directly to this verified RTGS account.
+              {isSubmitted
+                ? 'Submitted bank details. The prize will be credited to this account by the Foreman.'
+                : 'Enter the account where you want the prize amount to be credited.'}
             </Text>
 
             <Input
               label="Account Number"
-              value={bankAccount}
-              onChangeText={setBankAccount}
-              disabled={isPrized}
-              placeholder="Enter 11-16 digit bank account"
+              value={isSubmitted ? savedBank.account : bankAccount}
+              onChangeText={(t) => setBankAccount(t.replace(/\D/g, ''))}
+              disabled={isSubmitted}
+              placeholder="Enter 9-18 digit account number"
               keyboardType="number-pad"
+              maxLength={18}
               containerStyle={{ marginTop: 10 }}
             />
 
             <Input
               label="IFSC Code"
-              value={bankIfsc}
-              onChangeText={setBankIfsc}
-              disabled={isPrized}
+              value={isSubmitted ? savedBank.ifsc : bankIfsc}
+              onChangeText={(t) => setBankIfsc(t.toUpperCase())}
+              disabled={isSubmitted}
               placeholder="e.g. SBIN0001234"
               autoCapitalize="characters"
+              maxLength={11}
               containerStyle={{ marginTop: 4 }}
             />
 
-            {!isPrized && (
+            <Input
+              label="Account Holder Name"
+              value={isSubmitted ? savedBank.name : beneficiaryName}
+              onChangeText={setBeneficiaryName}
+              disabled={isSubmitted}
+              placeholder="Name as per bank records"
+              autoCapitalize="words"
+              containerStyle={{ marginTop: 4 }}
+            />
+
+            {/* ── Not submitted yet: checklist + Submit button ── */}
+            {!isSubmitted && (
               <View style={{ marginTop: 16 }}>
-                {!isSubmitted && (
-                  <Button
-                    title={isSubmitting ? 'Submitting Package...' : 'Submit Surety Package (§ 31)'}
-                    variant="primary"
-                    loading={isSubmitting}
-                    icon={<Send size={16} color="#FFF" />}
-                    onPress={handleSubmitSurety}
-                  />
+                {isRejected && (
+                  <View style={[styles.aaBox, { backgroundColor: theme.semantic.errorBg || 'rgba(220,38,38,0.08)', marginBottom: 12 }]}>
+                    <Text style={[typography.caption, { color: theme.semantic.error, fontWeight: '700' }]}>
+                      ✕ REJECTED BY FOREMAN
+                    </Text>
+                    <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
+                      {claim.surety.rejection_reason || 'Please correct the package and submit again.'}
+                    </Text>
+                  </View>
                 )}
 
-                {/* Instant Disbursal Option (Demo / Foreman review) */}
+                <View style={[styles.aaBox, { backgroundColor: theme.surface.cardSubtle, marginBottom: 12 }]}>
+                  <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700', marginBottom: 6 }]}>
+                    Complete these to enable submission
+                  </Text>
+                  {[
+                    { ok: hasMinGuarantors, label: `Co-guarantors (${guarantorCount} / ${MIN_GUARANTORS})` },
+                    { ok: hasDocuments, label: `Guarantor & collateral documents (${displayDocuments.length} uploaded, min 1)` },
+                    { ok: hasBankDetails, label: 'Bank account, IFSC and holder name' },
+                  ].map((item) => (
+                    <View key={item.label} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+                      {item.ok ? (
+                        <CheckCircle2 size={15} color={theme.semantic.success} />
+                      ) : (
+                        <View style={{ width: 15, height: 15, borderRadius: 8, borderWidth: 1.5, borderColor: theme.text.muted }} />
+                      )}
+                      <Text
+                        style={[
+                          typography.caption,
+                          { marginLeft: 8, flex: 1, color: item.ok ? theme.semantic.success : theme.text.secondary, fontWeight: item.ok ? '700' : '500' },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+
                 <Button
-                  title={isDisbursing ? 'Processing RTGS Transfer...' : `Approve & Disburse ₹${Number(claim.netPayoutAmount).toLocaleString('en-IN')} via RTGS`}
-                  variant={isSubmitted ? 'primary' : 'outline'}
-                  loading={isDisbursing}
-                  icon={<Building size={16} color={isSubmitted ? '#FFF' : theme.maroon.primary} />}
-                  onPress={handleDisbursePayout}
-                  style={{ marginTop: 10 }}
+                  title={isSubmitting ? 'Submitting Package...' : isRejected ? 'Resubmit Surety Package (§ 31)' : 'Submit Surety Package (§ 31)'}
+                  variant="primary"
+                  loading={isSubmitting}
+                  disabled={!canSubmit || isSubmitting}
+                  icon={<Send size={16} color={canSubmit ? '#FFF' : theme.text.muted} />}
+                  onPress={handleSubmitSurety}
                 />
               </View>
             )}
 
+            {/* ── Submitted, waiting for Foreman ── */}
+            {isSubmitted && !isApproved && (
+              <View style={[styles.aaBox, { backgroundColor: theme.gold.accent + '20', marginTop: 14 }]}>
+                <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
+                  ⏳ SUBMITTED · AWAITING FOREMAN APPROVAL
+                </Text>
+                <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
+                  Your co-guarantors, documents and bank details are with the Foreman. This screen updates when the status changes.
+                </Text>
+              </View>
+            )}
+
+            {/* ── Approved, waiting for payout ── */}
+            {isApproved && !isPrized && (
+              <View style={[styles.aaBox, { backgroundColor: theme.semantic.successBg, marginTop: 14 }]}>
+                <Text style={[typography.caption, { color: theme.semantic.success, fontWeight: '700' }]}>
+                  ✓ APPROVED · DISBURSAL IN PROCESS
+                </Text>
+                <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
+                  The Foreman has approved your package. The prize will be credited to the bank account above via RTGS.
+                </Text>
+              </View>
+            )}
+
+            {/* ── Disbursed ── */}
             {isPrized && (
               <View style={[styles.aaBox, { backgroundColor: theme.semantic.successBg, marginTop: 14 }]}>
                 <Text style={[typography.caption, { color: theme.semantic.success, fontWeight: '700' }]}>
                   ✓ DISBURSAL COMPLETED VIA RTGS
                 </Text>
                 <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
-                  UTR: {claim.disbursal?.bank_reference_utr || lastDisbursalUtr || 'UTR8839120491'} · Subscriber Status: Prized Subscriber (PS)
+                  UTR: {claim.disbursal?.bank_reference_utr || '—'} · Subscriber Status: Prized Subscriber (PS)
                 </Text>
               </View>
             )}
@@ -748,11 +927,12 @@ export const SuretyScreen = () => {
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
             <ScrollView
-              contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}
+              style={{ width: '100%' }}
+              contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 20 }}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
-              <View style={[styles.modalCard, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
+              <View style={[styles.modalCard, styles.modalCardFull, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
                 <Text style={[typography.h2, { color: theme.text.primary, marginBottom: 12 }]}>
                   Add Co-Guarantor
                 </Text>
@@ -780,18 +960,20 @@ export const SuretyScreen = () => {
                   autoCapitalize="characters"
                   maxLength={10}
                 />
-                <View style={{ flexDirection: 'row', marginTop: 16, width: '100%' }}>
+                <View style={styles.modalBtnRow}>
                   <Button
                     title="Cancel"
                     variant="outline"
                     onPress={() => setShowAddGuarantorModal(false)}
-                    style={{ flex: 1, marginRight: 8 }}
+                    disabled={isSavingGuarantor}
+                    style={styles.modalBtn}
                   />
                   <Button
                     title="Save Guarantor"
                     variant="primary"
+                    loading={isSavingGuarantor}
                     onPress={handleAddGuarantorSubmit}
-                    style={{ flex: 1, marginLeft: 8 }}
+                    style={styles.modalBtn}
                   />
                 </View>
               </View>
@@ -800,45 +982,11 @@ export const SuretyScreen = () => {
         </Modal>
       )}
 
-      {/* Disbursal Success Modal */}
-      {disbursalSuccessModal && (
-        <Modal transparent animationType="fade" visible={true}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
-              <CheckCircle2 size={54} color={theme.semantic.success} />
-              <Text style={[typography.h2, { color: theme.text.primary, marginTop: 12 }]}>
-                RTGS Disbursal Initiated!
-              </Text>
-              <Text style={[typography.bodyMedium, { color: theme.text.secondary, textAlign: 'center', marginTop: 6 }]}>
-                ₹{Number(claim?.netPayoutAmount || 0).toLocaleString('en-IN')} has been wired to your verified bank account.
-              </Text>
-              <View style={[styles.aaBox, { backgroundColor: theme.surface.cardSubtle, width: '100%', marginVertical: 12 }]}>
-                <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
-                  Transaction Reference (UTR):
-                </Text>
-                <Text style={[typography.numericMedium, { color: theme.maroon.primary, marginTop: 2 }]}>
-                  {lastDisbursalUtr}
-                </Text>
-                <Text style={[typography.caption, { color: theme.semantic.success, fontWeight: '700', marginTop: 4 }]}>
-                  STATUS: PRIZED SUBSCRIBER (PS) RECORDED
-                </Text>
-              </View>
-              <Button
-                title="Done"
-                variant="primary"
-                onPress={() => setDisbursalSuccessModal(false)}
-                style={{ width: '100%' }}
-              />
-            </View>
-          </View>
-        </Modal>
-      )}
-
       {/* Upload Document Modal */}
       {showAddDocModal && (
         <Modal transparent animationType="fade" visible={true}>
           <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
+            <View style={[styles.modalCard, styles.modalCardFull, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
                 <UploadCloud size={24} color={theme.maroon.primary} />
                 <Text style={[typography.h2, { color: theme.text.primary, marginLeft: 8 }]}>
@@ -939,32 +1087,46 @@ export const SuretyScreen = () => {
                 containerStyle={{ marginTop: 12 }}
               />
 
-              <View style={[styles.uploadBoxPreview, { backgroundColor: theme.surface.cardSubtle, borderColor: theme.surface.border }]}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={handlePickFile}
+                disabled={isUploadingDoc}
+                style={[
+                  styles.uploadBoxPreview,
+                  {
+                    backgroundColor: theme.surface.cardSubtle,
+                    borderColor: pickedFile ? theme.semantic.success : theme.surface.border,
+                  },
+                ]}
+              >
                 <Paperclip size={18} color={theme.maroon.primary} />
                 <View style={{ marginLeft: 8, flex: 1 }}>
-                  <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]}>
-                    Ready for Cloudinary Direct Upload
+                  <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '700' }]} numberOfLines={1}>
+                    {pickedFile ? pickedFile.name : 'Tap to choose a PDF or image'}
                   </Text>
                   <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10 }]}>
-                    Encrypted transport directly to Cloudinary CDN via backend signature.
+                    {pickedFile
+                      ? `${pickedFile.size ? (pickedFile.size / 1024).toFixed(0) + ' KB · ' : ''}Tap again to change file`
+                      : 'Max 10 MB · stored securely on Cloudinary'}
                   </Text>
                 </View>
-              </View>
+              </TouchableOpacity>
 
-              <View style={{ flexDirection: 'row', marginTop: 16, width: '100%' }}>
+              <View style={styles.modalBtnRow}>
                 <Button
                   title="Cancel"
                   variant="outline"
-                  onPress={() => setShowAddDocModal(false)}
+                  onPress={() => { setShowAddDocModal(false); setPickedFile(null); }}
                   disabled={isUploadingDoc}
-                  style={{ flex: 1, marginRight: 8 }}
+                  style={styles.modalBtn}
                 />
                 <Button
                   title={isUploadingDoc ? 'Uploading...' : 'Upload File'}
                   variant="primary"
+                  loading={isUploadingDoc}
                   onPress={handleUploadDocumentSubmit}
-                  disabled={isUploadingDoc}
-                  style={{ flex: 1, marginLeft: 8 }}
+                  disabled={isUploadingDoc || !pickedFile}
+                  style={styles.modalBtn}
                 />
               </View>
             </View>
@@ -1179,6 +1341,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 20,
     alignItems: 'flex-start',
+  },
+  // Full width card centred inside a ScrollView (fixes the squeezed Add Guarantor dialog)
+  modalCardFull: {
+    alignSelf: 'center',
+    alignItems: 'stretch',
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    marginTop: 16,
+    width: '100%',
+    columnGap: 12,
+  },
+  modalBtn: {
+    flex: 1,
+    paddingHorizontal: 8,
   },
   modalInput: {
     width: '100%',
