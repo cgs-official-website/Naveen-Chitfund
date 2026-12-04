@@ -23,6 +23,7 @@
 .gold-gradient-text {
   background: linear-gradient(135deg, #ECC968 0%, #C9A227 50%, #9E7D17 100%);
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
@@ -38,6 +39,7 @@
   padding: 1px;
   background: linear-gradient(135deg, rgba(201, 162, 39, 0.4), rgba(78, 19, 39, 0.1), rgba(201, 162, 39, 0.2));
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;

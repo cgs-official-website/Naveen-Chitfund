@@ -54,6 +54,14 @@ export async function checkMemberEligibility(client, auctionId, userId) {
     const groupRes = await client.query('SELECT * FROM chit_groups WHERE id = $1', [auction.chit_group_id]);
     const group = groupRes.rows[0];
     if (group && group.status === 'OPEN') {
+      // Never enrol beyond the group's capacity (one ticket per month of tenure)
+      const capRes = await client.query(
+        'SELECT COUNT(*)::int AS count FROM subscriptions WHERE chit_group_id = $1',
+        [auction.chit_group_id]
+      );
+      if (capRes.rows[0].count >= group.duration_months) {
+        throw new ApiError(400, 'Chit group is already at full capacity');
+      }
       const ticketRes = await client.query(
         'SELECT COALESCE(MAX(ticket_number), 0) + 1 AS next_ticket FROM subscriptions WHERE chit_group_id = $1',
         [auction.chit_group_id]

@@ -41,7 +41,7 @@ router.get(
        LEFT JOIN subscriptions s ON s.user_id = u.id
        ${whereClause}
        GROUP BY u.id
-       ORDER BY u.created_at DESC
+       ORDER BY LOWER(u.full_name) ASC, u.created_at ASC
        LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
       dataParams
     );

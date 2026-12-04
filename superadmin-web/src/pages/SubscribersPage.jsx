@@ -56,10 +56,22 @@ export const SubscribersPage = () => {
       cell: (item) => <StatusBadge status={item.kyc_status} />,
     },
     {
-      header: 'Active Tickets',
-      cell: (item) => (<span className="font-semibold text-xs text-slate-800 dark:text-slate-200">
-        {item.tickets_count || 0} ({item.prized_tickets_count || 0} Prized)
-      </span>),
+      header: 'Chit Groups',
+      cell: (item) => {
+        const total = Number(item.tickets_count) || 0;
+        const prized = Number(item.prized_tickets_count) || 0;
+        if (total === 0)
+          return <span className="text-xs text-stone-400">Not in any group</span>;
+        return (<div>
+          <span className="font-bold text-xs text-slate-800 dark:text-slate-100 block">
+            {total} Active Group{total === 1 ? '' : 's'}
+          </span>
+          <span className="text-[11px] text-stone-500 dark:text-stone-400">
+            <span className="text-purple-500 dark:text-purple-400 font-semibold">{prized} Prized</span>
+            {' · '}{total - prized} Awaiting Prize
+          </span>
+        </div>);
+      },
     },
     {
       header: 'Registered On',
@@ -118,6 +130,7 @@ export const SubscribersPage = () => {
           <option value="">All KYC Statuses</option>
           <option value="APPROVED">Approved Only</option>
           <option value="PENDING">Pending Review</option>
+          <option value="NOT_SUBMITTED">Not Submitted</option>
           <option value="REJECTED">Rejected</option>
         </select>
       </FilterBar>

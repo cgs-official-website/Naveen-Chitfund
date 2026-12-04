@@ -375,7 +375,7 @@ export const ChitDiscoveryScreen = ({
         ) : (
           filteredGroups.map((group) => {
             const isSubscribed = (activeChits || []).some((c) => c.chit_group_id === group.id);
-            const isForeman = Boolean(group.foreman_id && user?.id && group.foreman_id === user.id);
+            const isForeman = user?.role === 'admin' || Boolean(group.foreman_id && user?.id && group.foreman_id === user.id);
             const vacantSlots =
               group.vacant_slots !== undefined
                 ? group.vacant_slots

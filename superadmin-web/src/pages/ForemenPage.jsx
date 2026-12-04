@@ -10,8 +10,17 @@ import { StatusBadge } from '../components/common/StatusBadge';
 import { Modal } from '../components/common/Modal';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { CurrencyText } from '../components/common/CurrencyText';
-// Mobile number: exactly 10 digits
-const isValidMobile = (value) => /^[0-9]{10}$/.test(value);
+// Indian mobile: exactly 10 digits, starting with 6-9
+const isValidMobile = (value) => /^[6-9][0-9]{9}$/.test(value);
+// Full legal name: letters, spaces, . ' - only (no digits), min 3 characters
+const cleanName = (value) => value.replace(/[^A-Za-z .'-]/g, '').replace(/\s{2,}/g, ' ');
+const nameError = (value) => {
+  const v = value.trim();
+  if (!v) return 'Full legal name is required';
+  if (v.length < 3) return 'Full legal name must be at least 3 characters';
+  if (!/[A-Za-z]{2,}/.test(v)) return 'Enter a valid full legal name';
+  return '';
+};
 export const ForemenPage = () => {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
@@ -167,16 +176,16 @@ export const ForemenPage = () => {
         Cancel
       </button>
       <button onClick={() => {
-        if (newName.trim().length < 2) {
-          setAddError('Full name must be at least 2 characters');
+        if (nameError(newName)) {
+          setAddError(nameError(newName));
           return;
         }
         if (!isValidMobile(newPhone)) {
-          setAddError('Enter a valid 10-digit mobile number');
+          setAddError('Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9');
           return;
         }
         createMutation.mutate({ fullName: newName.trim(), phone: `+91${newPhone}` });
-      }} disabled={createMutation.isPending || newName.trim().length < 2 || !isValidMobile(newPhone)} className="px-4 py-2 text-sm font-bold bg-gold-500 hover:bg-gold-400 text-navy-950 rounded-input shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+      }} disabled={createMutation.isPending || Boolean(nameError(newName)) || !isValidMobile(newPhone)} className="px-4 py-2 text-sm font-bold bg-gold-500 hover:bg-gold-400 text-navy-950 rounded-input shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
         {createMutation.isPending ? 'Registering...' : 'Create Foreman'}
       </button>
     </>}>
@@ -186,7 +195,9 @@ export const ForemenPage = () => {
         </div>)}
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Full Legal Name</label>
-          <input type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Ramesh Chandra (Director)" className="w-full p-2.5 text-sm bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-navy-700 rounded-input text-slate-900 dark:text-slate-100" />
+          <input type="text" maxLength={100} value={newName} onChange={(e) => { setNewName(cleanName(e.target.value)); setAddError(''); }} placeholder="e.g. Ramesh Chandra" className="w-full p-2.5 text-sm bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-navy-700 rounded-input text-slate-900 dark:text-slate-100" />
+          {newName.length > 0 && nameError(newName) && (<p className="mt-1 text-[11px] text-rose-500">{nameError(newName)}</p>)}
+          <p className="mt-1 text-[10px] text-slate-400">Letters only, as printed on the PAN / licence. Numbers are not allowed.</p>
         </div>
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Official Mobile (+91)</label>
@@ -197,7 +208,8 @@ export const ForemenPage = () => {
               setAddError('');
             }} placeholder="9876543210" className="w-full p-2.5 text-sm font-mono bg-slate-50 dark:bg-navy-950 border border-slate-200 dark:border-navy-700 rounded-r-input text-slate-900 dark:text-slate-100" />
           </div>
-          {newPhone.length > 0 && !isValidMobile(newPhone) && (<p className="mt-1 text-[11px] text-rose-500">
+          {newPhone.length > 0 && !/^[6-9]/.test(newPhone) && (<p className="mt-1 text-[11px] text-rose-500">Mobile number must start with 6, 7, 8 or 9</p>)}
+          {newPhone.length > 0 && /^[6-9]/.test(newPhone) && newPhone.length < 10 && (<p className="mt-1 text-[11px] text-rose-500">
             {`${10 - newPhone.length} more digit${10 - newPhone.length > 1 ? 's' : ''} needed`}
           </p>)}
         </div>

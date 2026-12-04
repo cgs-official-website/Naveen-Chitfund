@@ -130,9 +130,18 @@ export const ChitGroupsPage = () => {
     },
     {
       header: 'Subscribers Filled',
-      cell: (item) => (<span className="font-semibold text-xs">
-        {item.filled_subscribers ?? 0} / {item.duration_months}
-      </span>),
+      cell: (item) => {
+        const total = Number(item.duration_months) || 0;
+        const filled = Math.min(Number(item.filled_subscribers) || 0, total);
+        const isFull = total > 0 && filled >= total;
+        return (<div className="min-w-[88px]">
+          <span className="font-semibold text-xs">{filled} / {total}</span>
+          {isFull && <span className="ml-1.5 text-[10px] font-bold uppercase text-emerald-500">Full</span>}
+          <div className="mt-1 h-1 rounded-full bg-stone-200 dark:bg-maroon-900/60 overflow-hidden">
+            <div className={`h-full rounded-full ${isFull ? 'bg-emerald-500' : 'bg-gold-500'}`} style={{ width: `${total ? (filled / total) * 100 : 0}%` }}></div>
+          </div>
+        </div>);
+      },
     },
     {
       header: 'Status',

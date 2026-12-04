@@ -14,12 +14,18 @@ const router = express.Router();
 // keeps a foreman created here matched to the same account when they log in.
 const normalizeIndianMobile = (raw) => {
   const cleaned = String(raw ?? '').replace(/[\s\-()]/g, '');
-  const match = cleaned.match(/^(?:\+91|91|0)?([0-9]{10})$/);
+  const match = cleaned.match(/^(?:\+91|91|0)?([6-9][0-9]{9})$/);
   return match ? `+91${match[1]}` : null;
 };
 
 const createForemanSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100, 'Full name is too long'),
+  fullName: z
+    .string()
+    .trim()
+    .min(3, 'Full legal name must be at least 3 characters')
+    .max(100, 'Full legal name is too long')
+    .regex(/^[A-Za-z][A-Za-z .'-]*$/, 'Full legal name can contain only letters, spaces, dots, apostrophes and hyphens (no numbers)')
+    .refine((v) => /[A-Za-z]{2,}/.test(v), 'Enter a valid full legal name'),
   phone: z
     .string()
     .transform((value) => normalizeIndianMobile(value))

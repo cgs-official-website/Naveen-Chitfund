@@ -57,7 +57,6 @@ export const ForemanDashboardScreen = () => {
     fetchAvailableGroups,
     fetchFormXIV,
     fetchGstInvoice,
-    switchRole,
     adminLedger,
     adminLedgerLoading,
     fetchAdminLedger,
@@ -797,13 +796,6 @@ export const ForemanDashboardScreen = () => {
           ))
         )}
       </Card>
-
-      <Button
-        title="Switch Back to Subscriber Mode"
-        variant="outline"
-        onPress={() => switchRole('user')}
-        style={{ marginTop: 10 }}
-      />
 
       {/* Modal: Create Chit Group */}
       <Modal visible={createModalVisible} transparent animationType="slide">

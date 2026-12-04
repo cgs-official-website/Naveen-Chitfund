@@ -114,7 +114,7 @@ export const ChitDetailScreen = ({
   }
 
   const mySub = (activeChits || []).find((c) => c.chit_group_id === group.id);
-  const isForeman = Boolean(group.foreman_id && user?.id && group.foreman_id === user.id);
+  const isForeman = user?.role === 'admin' || Boolean(group.foreman_id && user?.id && group.foreman_id === user.id);
 
   const handleJoin = async () => {
     setJoining(true);
@@ -253,7 +253,7 @@ export const ChitDetailScreen = ({
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <ShieldCheck size={16} color="#D4AF37" />
               <Text style={{ color: '#D4AF37', fontWeight: '700', marginLeft: 6, fontSize: 13 }}>
-                You are the Foreman of this group
+                {group.foreman_id && user?.id && group.foreman_id === user.id ? 'You are the Foreman of this group' : 'Foreman view · details only'}
               </Text>
             </View>
             <Text style={{ color: theme.text.secondary, fontSize: 11, marginTop: 4 }}>

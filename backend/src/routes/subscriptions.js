@@ -27,6 +27,10 @@ joinRouter.post(
         throw new ApiError(400, 'Chit group is not open for new subscribers');
       }
 
+      if (req.user.role === 'admin') {
+        throw new ApiError(403, 'Foreman accounts cannot subscribe to chit groups');
+      }
+
       if (group.foreman_id && group.foreman_id === req.user.userId) {
         throw new ApiError(403, 'You are the foreman of this chit group and cannot subscribe to it');
       }

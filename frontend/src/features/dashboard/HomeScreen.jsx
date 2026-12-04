@@ -59,7 +59,6 @@ export const HomeScreen = ({
     isOffline,
     lastSynced,
     setOffline,
-    switchRole,
   } = useAppStore();
 
   const [joiningGroupId, setJoiningGroupId] = useState(null);
@@ -119,7 +118,7 @@ export const HomeScreen = ({
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     .slice(0, 3);
 
-  const handleJoinGroup = async (group) => {
+  const performJoin = async (group) => {
     try {
       setJoiningGroupId(group.id);
       const res = await joinChitGroup(group);
@@ -131,6 +130,25 @@ export const HomeScreen = ({
     } finally {
       setJoiningGroupId(null);
     }
+  };
+
+  // Ask for confirmation first - joining creates a monthly payment commitment
+  const handleJoinGroup = (group) => {
+    const monthly =
+      group.installment_amount ||
+      (group.duration_months ? Math.round(group.chit_amount / group.duration_months) : 0);
+    Alert.alert(
+      'Join this chit group?',
+      `Are you sure you want to join "${group.name}"?\n\n` +
+      `Chit Value: ₹${Number(group.chit_amount || 0).toLocaleString('en-IN')}\n` +
+      `Monthly Due: ₹${Number(monthly).toLocaleString('en-IN')}\n` +
+      `Duration: ${group.duration_months} months\n\n` +
+      `By joining you agree to pay the monthly installment on time.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Yes, Join', style: 'default', onPress: () => performJoin(group) },
+      ]
+    );
   };
 
   return (
@@ -178,9 +196,7 @@ export const HomeScreen = ({
           </View>
         </View>
 
-        <TouchableOpacity
-          onPress={() => switchRole(user?.role === 'admin' ? 'user' : 'admin')}
-          activeOpacity={0.7}
+        <View
           style={[
             styles.roleBadge,
             {
@@ -206,7 +222,7 @@ export const HomeScreen = ({
           >
             {user?.role === 'admin' ? 'Foreman' : 'Subscriber'}
           </Text>
-        </TouchableOpacity>
+        </View>
       </View>
 
       {/* Premium Wealth Portfolio Hero Card */}
@@ -618,7 +634,7 @@ export const HomeScreen = ({
                   style={{ flex: 1 }}
                 />
 
-                {!joined && (
+                {!joined && user?.role !== 'admin' && (
                   <Button
                     title={isJoining ? 'Joining...' : 'Join Group'}
                     size="sm"

@@ -29,7 +29,7 @@ router.get(
       // Total collection (payments SUCCESS)
       query(`SELECT COALESCE(SUM(amount), 0) AS total_collected FROM payments WHERE status = 'SUCCESS'`),
       // Active Groups
-      query(`SELECT COUNT(*)::int AS count FROM chit_groups WHERE status IN ('OPEN', 'ACTIVE')`),
+      query(`SELECT COUNT(*)::int AS count FROM chit_groups WHERE status IN ('OPEN', 'RUNNING', 'ACTIVE')`),
       // Live Auctions
       query(`SELECT COUNT(*)::int AS count FROM chit_auctions WHERE status = 'LIVE'`),
       // Pending KYC
@@ -120,11 +120,12 @@ router.get(
     }
 
     // Group Status donut data
-    const statusMap = { OPEN: 0, ACTIVE: 0, COMPLETED: 0 };
+    // DB statuses: DRAFT, OPEN, RUNNING/ACTIVE (full & running), CLOSED/COMPLETED (finished)
+    const statusMap = { DRAFT: 0, OPEN: 0, ACTIVE: 0, COMPLETED: 0 };
+    const bucketOf = { DRAFT: 'DRAFT', OPEN: 'OPEN', RUNNING: 'ACTIVE', ACTIVE: 'ACTIVE', CLOSED: 'COMPLETED', COMPLETED: 'COMPLETED' };
     groupStatusRes.rows.forEach((r) => {
-      if (statusMap[r.status] !== undefined) {
-        statusMap[r.status] = r.count;
-      }
+      const bucket = bucketOf[r.status];
+      if (bucket) statusMap[bucket] += r.count;
     });
 
     res.json({
@@ -142,6 +143,7 @@ router.get(
         },
         monthlyTrend,
         groupStatusBreakdown: [
+          { name: 'Draft', value: statusMap.DRAFT || 0, color: '#A855F7' },
           { name: 'Open', value: statusMap.OPEN || 0, color: '#3B82F6' },
           { name: 'Active', value: statusMap.ACTIVE || 0, color: '#10B981' },
           { name: 'Completed', value: statusMap.COMPLETED || 0, color: '#6B7280' },
