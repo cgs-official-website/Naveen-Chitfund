@@ -22,6 +22,7 @@ import chitGroupRoutes from './routes/chitGroups.js';
 import { router as subscriptionRoutes, joinRouter } from './routes/subscriptions.js';
 import auctionRoutes from './routes/auctions.js';
 import paymentRoutes from './routes/payments.js';
+import passbookRoutes from './routes/passbook.js';
 import adminRoutes from './routes/admin.js';
 import suretyRoutes from './routes/sureties.js';
 import complianceRoutes from './routes/compliance.js';
@@ -85,6 +86,7 @@ app.use('/api/v1/chit-groups', joinRouter); // adds POST /:groupId/join
 app.use('/api/v1/subscriptions', subscriptionRoutes); // /mine, /:id/installments, /:id/dividends
 app.use('/api/v1', auctionRoutes); // exposes /chit-groups/:groupId/auctions and /auctions/:id/*
 app.use('/api/v1/payments', paymentRoutes);
+app.use('/api/v1/passbook', passbookRoutes); // /:subscriptionId, /:subscriptionId/download-link, /download/:token
 app.use('/api/v1/sureties', suretyRoutes);
 app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/compliance', complianceRoutes);

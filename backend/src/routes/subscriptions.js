@@ -2,6 +2,7 @@ import express from 'express';
 import { query, withTransaction } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { asyncHandler, ApiError } from '../middleware/errorHandler.js';
+import { getDueSummaryForUser } from '../services/passbookService.js';
 
 // Two separate routers so each can be mounted under the correct URL prefix
 // without accidentally exposing routes under the wrong path.
@@ -111,7 +112,25 @@ router.get(
        ORDER BY s.joined_at DESC`,
       [req.user.userId]
     );
-    res.json({ success: true, data: rows });
+
+    // Real due information (next due date, overdue flag, total paid) from the installment schedule.
+    // Additive only: if it fails the list still loads.
+    let due = {};
+    try {
+      due = await getDueSummaryForUser(req.user.userId);
+    } catch (err) {
+      console.warn('[subscriptions/mine] due summary unavailable:', err.message);
+    }
+    const data = rows.map((r) => ({
+      ...r,
+      total_paid: due[r.id]?.total_paid ?? 0,
+      next_due_date: due[r.id]?.next_due_date ?? null,
+      next_due_month: due[r.id]?.next_due_month ?? null,
+      next_installment_id: due[r.id]?.next_installment_id ?? null,
+      is_overdue: due[r.id]?.is_overdue ?? false,
+      overdue_count: due[r.id]?.overdue_count ?? 0,
+    }));
+    res.json({ success: true, data });
   })
 );
 

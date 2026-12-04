@@ -18,6 +18,7 @@ import { OfflineBanner } from '../../core/components/OfflineBanner';
 import { Alert } from '../../core/components/CustomAlertModal';
 import { useAppStore } from '../../store/useAppStore';
 import { getAuctionSocket } from '../../core/networking/socketClient';
+import { formatDate, DUE_DATE_PENDING_TEXT } from '../../core/utils/format';
 import {
   TrendingUp,
   AlertCircle,
@@ -30,6 +31,7 @@ import {
   CreditCard,
   Compass,
   FileText,
+  BookOpen,
   Check,
 } from 'lucide-react-native';
 
@@ -40,6 +42,7 @@ export const HomeScreen = ({
   onNavigateToChitDetail,
   onNavigateToPayments,
   onNavigateToDiscovery,
+  onNavigateToPassbook,
   onOpenDocs,
 }) => {
   const { theme, typography, isDark } = useTheme();
@@ -88,7 +91,20 @@ export const HomeScreen = ({
 
   const totalPortfolioValue = activeChits.reduce((acc, c) => acc + (c.chit_amount || 0), 0);
   const totalDividendEarned = activeChits.reduce((acc, c) => acc + (c.total_dividend_earned || 0), 0);
-  const nextChitDue = activeChits[0];
+  const totalPaid = activeChits.reduce((acc, c) => acc + (c.total_paid || 0), 0);
+  // Dividend earned as a % of everything paid so far (real figures only)
+  const avgReturnPct = totalPaid > 0 ? (totalDividendEarned / totalPaid) * 100 : null;
+
+  // The installment the user should pay next: overdue first, then the earliest due date
+  const nextChitDue = activeChits
+    .filter((c) => c.installments_paid < c.total_installments)
+    .sort((a, b) => {
+      if (a.is_overdue !== b.is_overdue) return a.is_overdue ? -1 : 1;
+      if (a.next_due_date && b.next_due_date) return a.next_due_date.localeCompare(b.next_due_date);
+      if (a.next_due_date) return -1;
+      if (b.next_due_date) return 1;
+      return 0;
+    })[0];
 
   const recentGroups = [...(availableGroups || [])]
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
@@ -237,7 +253,7 @@ export const HomeScreen = ({
           <View style={styles.heroMetricItem}>
             <Text style={styles.heroMetricLabel}>Avg Returns</Text>
             <Text style={[styles.heroMetricValue, { color: '#D4AF37' }]}>
-              {totalDividendEarned > 0 ? '+14.2%' : '12-18%'}
+              {avgReturnPct === null ? '—' : `${avgReturnPct.toFixed(1)}%`}
             </Text>
           </View>
         </View>
@@ -286,6 +302,17 @@ export const HomeScreen = ({
           <View style={[styles.quickActionIcon, { backgroundColor: 'rgba(212, 175, 55, 0.15)' }]}>
             <FileText size={18} color="#C9A227" />
           </View>
+          <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>Chit Details</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.quickActionBtn, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}
+          onPress={() => onNavigateToPassbook?.()}
+          activeOpacity={0.7}
+        >
+          <View style={[styles.quickActionIcon, { backgroundColor: 'rgba(56, 0, 12, 0.1)' }]}>
+            <BookOpen size={18} color={theme.maroon.primary} />
+          </View>
           <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>Passbook</Text>
         </TouchableOpacity>
       </View>
@@ -310,7 +337,9 @@ export const HomeScreen = ({
                 ₹{nextChitDue.installment_amount.toLocaleString('en-IN')}
               </Text>
               <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 11 }]}>
-                Due on {nextChitDue.next_due_date} · {nextChitDue.chit_group_name}
+                {nextChitDue.next_due_date
+                  ? `${nextChitDue.is_overdue ? 'Overdue since' : 'Due on'} ${formatDate(nextChitDue.next_due_date)}`
+                  : DUE_DATE_PENDING_TEXT}{' · '}{nextChitDue.chit_group_name}
               </Text>
             </View>
             <Button
@@ -378,8 +407,8 @@ export const HomeScreen = ({
                 {currentAuction.status === 'IN_PROGRESS'
                   ? `${currentAuction.present_subscribers} of ${currentAuction.total_subscribers}`
                   : currentAuction.scheduled_at
-                  ? new Date(currentAuction.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                  : 'Awaiting Admin'}
+                    ? new Date(currentAuction.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    : 'Awaiting Admin'}
               </Text>
             </View>
           </View>
@@ -388,13 +417,13 @@ export const HomeScreen = ({
             title={
               currentAuction.status === 'IN_PROGRESS'
                 ? (activeTicket?.status === 'ACTIVE'
-                    ? 'Enter Live Auction Room'
-                    : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
+                  ? 'Enter Live Auction Room'
+                  : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
                     ? 'Check Ticket Status'
                     : 'Apply for Auction Token')
                 : (activeTicket?.status === 'ACTIVE'
-                    ? 'View Scheduled Auction (Token Approved)'
-                    : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
+                  ? 'View Scheduled Auction (Token Approved)'
+                  : activeTicket?.status === 'APPLIED' || activeTicket?.status === 'PENDING'
                     ? 'Check Token Status'
                     : 'Apply for Bidding Token')
             }
@@ -758,12 +787,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 16,
-    gap: 8,
+    gap: 6,
   },
   quickActionBtn: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 2,
     borderRadius: 14,
     borderWidth: 1,
   },
@@ -776,8 +806,9 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   quickActionLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '600',
+    textAlign: 'center',
   },
 
   // ── Due Banner ──
