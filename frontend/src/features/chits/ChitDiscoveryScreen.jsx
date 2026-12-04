@@ -15,6 +15,7 @@ import { Card } from '../../core/components/Card';
 import { Button } from '../../core/components/Button';
 import { Input } from '../../core/components/Input';
 import { Alert } from '../../core/components/CustomAlertModal';
+import { JoinGroupModal } from './JoinGroupModal';
 import { TransparencyBadge } from '../../core/components/TransparencyBadge';
 import { useAppStore } from '../../store/useAppStore';
 import { getAuctionSocket } from '../../core/networking/socketClient';
@@ -57,8 +58,6 @@ export const ChitDiscoveryScreen = ({
   const [onlyVacant, setOnlyVacant] = useState(false);
 
   const [selectedGroupToJoin, setSelectedGroupToJoin] = useState(null);
-  const [joinedSuccess, setJoinedSuccess] = useState(false);
-  const [joinLoading, setJoinLoading] = useState(false);
 
   useEffect(() => {
     fetchAvailableGroups();
@@ -96,23 +95,6 @@ export const ChitDiscoveryScreen = ({
       return matchesSearch && matchesState && matchesTenure && matchesVacant;
     })
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-
-  const handleConfirmJoin = async (group) => {
-    setJoinLoading(true);
-    const res = await joinChitGroup(group);
-    setJoinLoading(false);
-    if (res.success) {
-      setJoinedSuccess(true);
-      fetchActiveChits();
-      fetchAvailableGroups();
-      setTimeout(() => {
-        setJoinedSuccess(false);
-        setSelectedGroupToJoin(null);
-      }, 1200);
-    } else {
-      Alert.alert('Unable to Join', res.error || 'Failed to join chit group. Please check KYC status.');
-    }
-  };
 
   return (
     <ScrollView
@@ -411,7 +393,7 @@ export const ChitDiscoveryScreen = ({
                   >
                     <CheckCircle size={13} color="#10B981" />
                     <Text style={[styles.vacantHeaderText, { color: '#10B981', fontWeight: '800' }]}>
-                      ALREADY ENROLLED · SUBSCRIBED
+                      ALREADY JOINED
                     </Text>
                   </View>
                 ) : vacantSlots > 0 ? (
@@ -548,24 +530,52 @@ export const ChitDiscoveryScreen = ({
                   </View>
                 )}
 
-                {/* Action Buttons */}
+                {/* Action Buttons: Details + one state-based button */}
                 <View style={styles.cardActionsRow}>
-                  <Button
-                    title={isSubscribed || isForeman ? "View Group Details" : "Details"}
-                    variant={isSubscribed || isForeman ? "primary" : "outline"}
-                    size="sm"
-                    onPress={() => onSelectGroup(group.id)}
-                    style={{ flex: 1, marginRight: isSubscribed || isForeman ? 0 : 8 }}
-                  />
-                  {!isSubscribed && !isForeman && (
+                  {isForeman ? (
                     <Button
-                      title="Subscribe"
+                      title="View Group Details"
                       variant="primary"
                       size="sm"
-                      disabled={vacantSlots <= 0}
-                      onPress={() => setSelectedGroupToJoin(group)}
-                      style={{ flex: 1.2, marginLeft: 8 }}
+                      onPress={() => onSelectGroup(group.id)}
+                      style={{ flex: 1 }}
                     />
+                  ) : (
+                    <>
+                      <Button
+                        title="Details"
+                        variant="outline"
+                        size="sm"
+                        onPress={() => onSelectGroup(group.id)}
+                        style={{ flex: 1, marginRight: 8 }}
+                      />
+                      {isSubscribed ? (
+                        <Button
+                          title="Joined ✓"
+                          variant="outline"
+                          size="sm"
+                          onPress={() => onSelectGroup(group.id)}
+                          style={{ flex: 1.2, marginLeft: 8, borderColor: '#10B981', backgroundColor: 'rgba(16, 185, 129, 0.10)' }}
+                          textStyle={{ color: '#10B981', fontWeight: '800' }}
+                        />
+                      ) : vacantSlots <= 0 ? (
+                        <Button
+                          title="Group Full"
+                          variant="primary"
+                          size="sm"
+                          disabled
+                          style={{ flex: 1.2, marginLeft: 8 }}
+                        />
+                      ) : (
+                        <Button
+                          title="Join Group"
+                          variant="primary"
+                          size="sm"
+                          onPress={() => setSelectedGroupToJoin(group)}
+                          style={{ flex: 1.2, marginLeft: 8 }}
+                        />
+                      )}
+                    </>
                   )}
                 </View>
               </Card>
@@ -574,82 +584,8 @@ export const ChitDiscoveryScreen = ({
         )}
       </View>
 
-      {/* ── Join Group Confirmation Modal ── */}
-      {selectedGroupToJoin && (
-        <Modal transparent animationType="fade" visible={true}>
-          <View style={styles.modalBackdrop}>
-            <View style={[styles.modalCard, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}>
-              {joinedSuccess ? (
-                <View style={styles.successContainer}>
-                  <CheckCircle size={54} color={theme.semantic.success} />
-                  <Text style={[typography.h2, { color: theme.text.primary, marginTop: 14 }]}>
-                    Ticket Allocated!
-                  </Text>
-                  <Text style={[typography.bodyMedium, { color: theme.text.secondary, textAlign: 'center', marginTop: 6 }]}>
-                    You have officially joined {selectedGroupToJoin.name}. First installment schedule is generated.
-                  </Text>
-                </View>
-              ) : (
-                <>
-                  <View style={styles.modalHeader}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Coins size={18} color={theme.gold.accent} />
-                      <Text style={[typography.h2, { color: theme.text.primary, marginLeft: 8 }]}>
-                        Confirm Subscription
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setSelectedGroupToJoin(null)}>
-                      <X size={20} color={theme.text.muted} />
-                    </TouchableOpacity>
-                  </View>
-
-                  <Text style={[typography.bodyMedium, { color: theme.text.secondary, marginTop: 6 }]}>
-                    {selectedGroupToJoin.name}
-                  </Text>
-
-                  <View style={[styles.modalSummaryBox, { backgroundColor: theme.surface.cardSubtle, borderColor: theme.surface.border }]}>
-                    <View style={styles.modalRow}>
-                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Chit Value:</Text>
-                      <Text style={[typography.numericMedium, { color: theme.text.primary, fontWeight: '700' }]}>
-                        ₹{selectedGroupToJoin.chit_amount.toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                    <View style={styles.modalRow}>
-                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Monthly Due:</Text>
-                      <Text style={[typography.numericMedium, { color: theme.maroon.primary, fontWeight: '700' }]}>
-                        ₹{selectedGroupToJoin.installment_amount.toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                    <View style={styles.modalRow}>
-                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Tenure:</Text>
-                      <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '600' }]}>
-                        {selectedGroupToJoin.duration_months} Months
-                      </Text>
-                    </View>
-                    <View style={styles.modalRow}>
-                      <Text style={[typography.caption, { color: theme.text.secondary }]}>Registrar State:</Text>
-                      <Text style={[typography.caption, { color: theme.text.primary, fontWeight: '600' }]}>
-                        {selectedGroupToJoin.registrar_state_code}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text style={[typography.caption, { color: theme.text.muted, marginVertical: 14, lineHeight: 17 }]}>
-                    By subscribing, you agree to the Chit Agreement filed with the Registrar under Section 6 of the Chit Funds Act 1982.
-                  </Text>
-
-                  <Button
-                    title="Confirm & Generate Ticket"
-                    variant="primary"
-                    loading={joinLoading}
-                    onPress={() => handleConfirmJoin(selectedGroupToJoin)}
-                  />
-                </>
-              )}
-            </View>
-          </View>
-        </Modal>
-      )}
+      {/* ── Join Group Confirmation Card (shared with Home) ── */}
+      <JoinGroupModal group={selectedGroupToJoin} onClose={() => setSelectedGroupToJoin(null)} />
     </ScrollView>
   );
 };

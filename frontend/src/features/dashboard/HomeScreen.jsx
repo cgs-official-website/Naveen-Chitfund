@@ -13,6 +13,7 @@ import {
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { Card } from '../../core/components/Card';
 import { Button } from '../../core/components/Button';
+import { JoinGroupModal } from '../chits/JoinGroupModal';
 import { TransparencyBadge } from '../../core/components/TransparencyBadge';
 import { OfflineBanner } from '../../core/components/OfflineBanner';
 import { Alert } from '../../core/components/CustomAlertModal';
@@ -61,7 +62,7 @@ export const HomeScreen = ({
     setOffline,
   } = useAppStore();
 
-  const [joiningGroupId, setJoiningGroupId] = useState(null);
+  const [groupToJoin, setGroupToJoin] = useState(null);
 
   useEffect(() => {
     fetchActiveChits();
@@ -114,42 +115,21 @@ export const HomeScreen = ({
       ))
   );
 
-  const recentGroups = [...(availableGroups || [])]
+  const isForemanUser = user?.role === 'admin';
+  const slotsLeft = (g) =>
+    g.vacant_slots !== undefined
+      ? g.vacant_slots
+      : Math.max(0, (g.duration_months || 0) - (g.subscriber_count || 0));
+  const monthlyOf = (g) =>
+    g.installment_amount ||
+    (g.duration_months ? Math.round(Number(g.chit_amount || 0) / g.duration_months) : 0);
+
+  // "New groups open for you": newest groups that are not joined yet and still have vacancies (max 3)
+  const joinedIds = new Set((activeChits || []).map((c) => c.chit_group_id));
+  const newGroups = [...(availableGroups || [])]
+    .filter((g) => !joinedIds.has(g.id) && slotsLeft(g) > 0)
     .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
     .slice(0, 3);
-
-  const performJoin = async (group) => {
-    try {
-      setJoiningGroupId(group.id);
-      const res = await joinChitGroup(group);
-      if (res.success) {
-        Alert.alert('Group Joined!', `You have successfully joined ${group.name}!`);
-      } else {
-        Alert.alert('Unable to Join', res.error || 'Failed to join chit group. Please check your eligibility.');
-      }
-    } finally {
-      setJoiningGroupId(null);
-    }
-  };
-
-  // Ask for confirmation first - joining creates a monthly payment commitment
-  const handleJoinGroup = (group) => {
-    const monthly =
-      group.installment_amount ||
-      (group.duration_months ? Math.round(group.chit_amount / group.duration_months) : 0);
-    Alert.alert(
-      'Join this chit group?',
-      `Are you sure you want to join "${group.name}"?\n\n` +
-      `Chit Value: ₹${Number(group.chit_amount || 0).toLocaleString('en-IN')}\n` +
-      `Monthly Due: ₹${Number(monthly).toLocaleString('en-IN')}\n` +
-      `Duration: ${group.duration_months} months\n\n` +
-      `By joining you agree to pay the monthly installment on time.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Yes, Join', style: 'default', onPress: () => performJoin(group) },
-      ]
-    );
-  };
 
   return (
     <ScrollView
@@ -451,204 +431,151 @@ export const HomeScreen = ({
         </Card>
       )}
 
-      {/* Recent Groups Section (Last 3 created chit groups only) */}
+      {/* ───────── My Chits (groups the subscriber has joined) ───────── */}
+      {!isForemanUser && (<>
+        <View style={styles.sectionHeader}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={[typography.h2, { color: theme.text.primary, fontSize: 18 }]}>My Chits</Text>
+            <View style={[styles.badgeCount, { backgroundColor: 'rgba(212, 175, 55, 0.15)' }]}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#D4AF37' }}>{activeChits.length}</Text>
+            </View>
+          </View>
+        </View>
+
+        {activeChits.length === 0 ? (
+          <Card style={styles.emptyCard}>
+            <Text style={[typography.h3, { color: theme.text.primary }]}>You haven't joined any group yet</Text>
+            <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 4, textAlign: 'center', lineHeight: 18 }]}>
+              Join an open group below to start your chit journey.
+            </Text>
+          </Card>
+        ) : (
+          activeChits.map((chit) => {
+            const total = Number(chit.duration_months || chit.total_installments || 0);
+            const paid = Number(chit.installments_paid || 0);
+            const pct = total ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+            const prized = chit.subscriber_status === 'PS' || chit.subscriber_status === 'SB';
+            return (
+              <TouchableOpacity
+                key={chit.id || chit.chit_group_id}
+                activeOpacity={0.85}
+                onPress={() => onNavigateToChitDetail(chit.chit_group_id)}
+              >
+                <Card style={styles.myChitCard}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={[typography.h3, { color: theme.text.primary, fontWeight: '700' }]} numberOfLines={1}>
+                        {chit.chit_group_name || chit.group_name}
+                      </Text>
+                      <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 2 }]}>
+                        ₹{Number(chit.chit_amount || 0).toLocaleString('en-IN')} · ₹{Number(chit.installment_amount || 0).toLocaleString('en-IN')}/mo
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.statusPill,
+                        chit.is_overdue
+                          ? { backgroundColor: 'rgba(239, 68, 68, 0.12)', borderColor: 'rgba(239, 68, 68, 0.35)' }
+                          : prized
+                            ? { backgroundColor: 'rgba(124, 58, 237, 0.12)', borderColor: 'rgba(124, 58, 237, 0.35)' }
+                            : { backgroundColor: 'rgba(16, 185, 129, 0.12)', borderColor: 'rgba(16, 185, 129, 0.35)' },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: '800', color: chit.is_overdue ? '#EF4444' : prized ? '#7C3AED' : '#10B981' }}>
+                        {chit.is_overdue ? 'OVERDUE' : prized ? 'PRIZED' : 'ACTIVE'}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
+                    <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 11 }]}>
+                      {paid} of {total} installments paid
+                    </Text>
+                    <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 11 }]}>{pct}%</Text>
+                  </View>
+                  <View style={[styles.progressTrack, { backgroundColor: theme.surface.border }]}>
+                    <View style={[styles.progressFill, { width: `${pct}%` }]} />
+                  </View>
+                </Card>
+              </TouchableOpacity>
+            );
+          })
+        )}
+      </>)}
+
+      {/* ───────── New groups open for you (max 3 compact cards) ───────── */}
       <View style={styles.sectionHeader}>
         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <Text style={[typography.h2, { color: theme.text.primary, fontSize: 18 }]}>
-            Recent Groups
+            {isForemanUser ? 'Open Groups' : 'New groups open for you'}
           </Text>
           <View style={[styles.badgeCount, { backgroundColor: 'rgba(212, 175, 55, 0.15)' }]}>
-            <Text style={{ fontSize: 11, fontWeight: '700', color: '#D4AF37' }}>
-              {recentGroups.length}
-            </Text>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#D4AF37' }}>{newGroups.length}</Text>
           </View>
         </View>
-        <TouchableOpacity
-          onPress={onNavigateToDiscovery}
-          style={{ flexDirection: 'row', alignItems: 'center' }}
-          activeOpacity={0.7}
-        >
-          <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>
-            Explore All
-          </Text>
+        <TouchableOpacity onPress={onNavigateToDiscovery} style={{ flexDirection: 'row', alignItems: 'center' }} activeOpacity={0.7}>
+          <Text style={[typography.caption, { color: theme.maroon.primary, fontWeight: '700' }]}>Explore All</Text>
           <ChevronRight size={14} color={theme.maroon.primary} />
         </TouchableOpacity>
       </View>
 
-      {recentGroups.length === 0 ? (
+      {newGroups.length === 0 ? (
         <Card style={styles.emptyCard}>
           <View style={[styles.emptyIconCircle, { backgroundColor: 'rgba(212, 175, 55, 0.15)' }]}>
             <Coins size={32} color="#D4AF37" />
           </View>
-          <Text style={[typography.h3, { color: theme.text.primary, marginTop: 12 }]}>
-            No Recent Groups
-          </Text>
+          <Text style={[typography.h3, { color: theme.text.primary, marginTop: 12 }]}>No new groups right now</Text>
           <Text style={[typography.caption, { color: theme.text.secondary, marginTop: 4, textAlign: 'center', lineHeight: 18 }]}>
-            Newly created chit schemes by the administrator will appear here for you to join.
+            Groups with vacant slots will appear here. You can also browse everything in Explore.
           </Text>
-          <Button
-            title="Explore Available Chits"
-            variant="primary"
-            size="sm"
-            onPress={onNavigateToDiscovery}
-            style={{ marginTop: 14 }}
-          />
+          <Button title="Explore Available Chits" variant="primary" size="sm" onPress={onNavigateToDiscovery} style={{ marginTop: 14 }} />
         </Card>
       ) : (
-        recentGroups.map((group) => {
-          const joined = activeChits.some((c) => c.chit_group_id === group.id);
-          const isJoining = joiningGroupId === group.id;
-          const vacantSlots =
-            group.vacant_slots !== undefined
-              ? group.vacant_slots
-              : Math.max(0, (group.duration_months || 0) - (group.subscriber_count || 0));
-          const installment =
-            group.installment_amount ||
-            (group.duration_months ? Math.round(group.chit_amount / group.duration_months) : 0);
-
-          return (
-            <Card key={group.id} style={styles.chitCard}>
-              <View style={styles.chitCardTop}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Text style={[typography.h3, { color: theme.text.primary, fontWeight: '700' }]}>
-                      {group.name}
-                    </Text>
-                    {group.registrar_state_code ? (
-                      <View style={[styles.chitTypeBadge, { backgroundColor: 'rgba(56, 0, 12, 0.08)' }]}>
-                        <Text style={{ fontSize: 9.5, color: theme.maroon.primary, fontWeight: '700' }}>
-                          {group.registrar_state_code}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  <Text style={[typography.numericLarge, { color: theme.maroon.primary, marginTop: 4, fontSize: 20 }]}>
+        newGroups.map((group) => (
+          <Card key={group.id} style={styles.compactCard}>
+            <TouchableOpacity activeOpacity={0.85} onPress={() => onNavigateToChitDetail(group.id)}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={[typography.h3, { color: theme.text.primary, fontWeight: '700', flex: 1, marginRight: 8 }]} numberOfLines={1}>
+                  {group.name}
+                </Text>
+                <View style={[styles.statusPill, { backgroundColor: 'rgba(212, 175, 55, 0.15)', borderColor: 'rgba(212, 175, 55, 0.4)' }]}>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#D4AF37' }}>OPEN</Text>
+                </View>
+              </View>
+              <View style={styles.compactStats}>
+                <View style={styles.compactStat}>
+                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>Chit Value</Text>
+                  <Text style={[typography.numericSmall, { color: theme.maroon.primary, fontWeight: '700', marginTop: 2 }]}>
                     ₹{Number(group.chit_amount || 0).toLocaleString('en-IN')}
                   </Text>
                 </View>
-
-                {joined ? (
-                  <View
-                    style={[
-                      styles.statusPill,
-                      {
-                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                        borderColor: 'rgba(16, 185, 129, 0.35)',
-                      },
-                    ]}
-                  >
-                    <Check size={12} color="#10B981" />
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#10B981', marginLeft: 4 }}>
-                      JOINED
-                    </Text>
-                  </View>
-                ) : vacantSlots <= 0 ? (
-                  <View
-                    style={[
-                      styles.statusPill,
-                      {
-                        backgroundColor: 'rgba(107, 114, 128, 0.12)',
-                        borderColor: 'rgba(107, 114, 128, 0.3)',
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#6B7280' }}>
-                      FULL
-                    </Text>
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.statusPill,
-                      {
-                        backgroundColor: 'rgba(212, 175, 55, 0.15)',
-                        borderColor: 'rgba(212, 175, 55, 0.4)',
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 10, fontWeight: '800', color: '#D4AF37' }}>
-                      OPEN
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              {/* Stats Summary Grid */}
-              <View
-                style={[
-                  styles.groupStatsRow,
-                  {
-                    backgroundColor: isDark ? 'rgba(255, 255, 255, 0.04)' : '#FBF7F0',
-                    borderColor: theme.surface.border,
-                  },
-                ]}
-              >
-                <View style={styles.groupStatItem}>
-                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>
-                    Monthly Due
-                  </Text>
+                <View style={styles.compactStat}>
+                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>Monthly Due</Text>
                   <Text style={[typography.numericSmall, { color: theme.text.primary, fontWeight: '700', marginTop: 2 }]}>
-                    ₹{Number(installment).toLocaleString('en-IN')}
+                    ₹{Number(monthlyOf(group)).toLocaleString('en-IN')}
                   </Text>
                 </View>
-
-                <View style={[styles.statDivider, { backgroundColor: theme.surface.border }]} />
-
-                <View style={styles.groupStatItem}>
-                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>
-                    Duration
-                  </Text>
-                  <Text style={[typography.numericSmall, { color: theme.text.primary, fontWeight: '700', marginTop: 2 }]}>
-                    {group.duration_months} Mos
-                  </Text>
-                </View>
-
-                <View style={[styles.statDivider, { backgroundColor: theme.surface.border }]} />
-
-                <View style={styles.groupStatItem}>
-                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>
-                    Vacant Slots
-                  </Text>
-                  <Text
-                    style={[
-                      typography.numericSmall,
-                      {
-                        color: vacantSlots > 0 ? '#10B981' : theme.semantic.error,
-                        fontWeight: '700',
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {vacantSlots} Left
+                <View style={styles.compactStat}>
+                  <Text style={[typography.caption, { color: theme.text.secondary, fontSize: 10.5 }]}>Vacant Slots</Text>
+                  <Text style={[typography.numericSmall, { color: '#10B981', fontWeight: '700', marginTop: 2 }]}>
+                    {slotsLeft(group)} Left
                   </Text>
                 </View>
               </View>
-
-              {/* Action Buttons */}
+            </TouchableOpacity>
+            {isForemanUser ? (
+              <Button title="View Details" size="sm" variant="outline" onPress={() => onNavigateToChitDetail(group.id)} style={{ marginTop: 12 }} />
+            ) : (
               <View style={styles.groupActionRow}>
-                <Button
-                  title="View Details"
-                  size="sm"
-                  variant="outline"
-                  onPress={() => onNavigateToChitDetail(group.id)}
-                  style={{ flex: 1 }}
-                />
-
-                {!joined && user?.role !== 'admin' && (
-                  <Button
-                    title={isJoining ? 'Joining...' : 'Join Group'}
-                    size="sm"
-                    variant="primary"
-                    disabled={isJoining || vacantSlots <= 0}
-                    onPress={() => handleJoinGroup(group)}
-                    style={{ flex: 1 }}
-                  />
-                )}
+                <Button title="View Details" size="sm" variant="outline" onPress={() => onNavigateToChitDetail(group.id)} style={{ flex: 1 }} />
+                <Button title="Join Group" size="sm" variant="primary" onPress={() => setGroupToJoin(group)} style={{ flex: 1 }} />
               </View>
-            </Card>
-          );
-        })
+            )}
+          </Card>
+        ))
       )}
+
+      {/* Shared Confirm Join card */}
+      <JoinGroupModal group={groupToJoin} onClose={() => setGroupToJoin(null)} />
     </ScrollView>
   );
 };
@@ -954,6 +881,14 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 12,
   },
+
+  // ── My Chits & compact group cards ──
+  myChitCard: { padding: 14, marginBottom: 10, borderRadius: 16 },
+  progressTrack: { height: 5, borderRadius: 3, marginTop: 6, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 3, backgroundColor: '#D4AF37' },
+  compactCard: { padding: 14, marginBottom: 10, borderRadius: 16 },
+  compactStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
+  compactStat: { flex: 1 },
 
   // ── Empty State ──
   emptyCard: {
