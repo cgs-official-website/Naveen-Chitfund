@@ -30,7 +30,6 @@ import {
   ShieldCheck,
   CreditCard,
   Compass,
-  FileText,
   BookOpen,
   Check,
 } from 'lucide-react-native';
@@ -43,7 +42,6 @@ export const HomeScreen = ({
   onNavigateToPayments,
   onNavigateToDiscovery,
   onNavigateToPassbook,
-  onOpenDocs,
 }) => {
   const { theme, typography, isDark } = useTheme();
   const {
@@ -292,17 +290,6 @@ export const HomeScreen = ({
             <Compass size={18} color={theme.maroon.primary} />
           </View>
           <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>Explore</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.quickActionBtn, { backgroundColor: theme.surface.card, borderColor: theme.surface.border }]}
-          onPress={() => onOpenDocs?.()}
-          activeOpacity={0.7}
-        >
-          <View style={[styles.quickActionIcon, { backgroundColor: 'rgba(212, 175, 55, 0.15)' }]}>
-            <FileText size={18} color="#C9A227" />
-          </View>
-          <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>Chit Details</Text>
         </TouchableOpacity>
 
         <TouchableOpacity

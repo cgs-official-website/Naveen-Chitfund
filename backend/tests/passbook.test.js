@@ -25,14 +25,32 @@ describe('passbook installment schedule', () => {
         expect(dueDateFor(row(2, 'PENDING', '2027-05-05'), anchor)).toBe('2027-05-05');
     });
 
-    test('earliest unpaid is PENDING + payable, later ones UPCOMING, past-due ones OVERDUE', () => {
-        const out = classifyInstallments([row(1, 'PAID'), row(2), row(3)], anchor, '2027-02-10');
-        expect(out.map((i) => i.uiStatus)).toEqual(['PAID', 'PENDING', 'UPCOMING']);
-        expect(out.map((i) => i.canPay)).toEqual([false, true, false]);
+    test('only overdue + current-month installments are open; future months stay UPCOMING', () => {
+        // today = 10 Feb 2027: M1 (31 Jan) overdue, M2 (28 Feb) this month, M3 (31 Mar) next month
+        const out = classifyInstallments([row(1), row(2), row(3), row(4)], anchor, '2027-02-10');
+        expect(out.map((i) => i.uiStatus)).toEqual(['OVERDUE', 'PENDING', 'UPCOMING', 'UPCOMING']);
+        // only the earliest unpaid one is payable at a time (paid in order)
+        expect(out.map((i) => i.canPay)).toEqual([true, false, false, false]);
 
-        const late = classifyInstallments([row(1, 'PAID'), row(2), row(3)], anchor, '2027-04-01');
-        expect(late.map((i) => i.uiStatus)).toEqual(['PAID', 'OVERDUE', 'OVERDUE']);
-        expect(late.map((i) => i.canPay)).toEqual([false, true, false]);
+        // M1 paid -> M2 (this month) opens, M3 stays locked
+        const afterM1 = classifyInstallments([row(1, 'PAID'), row(2), row(3)], anchor, '2027-02-10');
+        expect(afterM1.map((i) => i.uiStatus)).toEqual(['PAID', 'PENDING', 'UPCOMING']);
+        expect(afterM1.map((i) => i.canPay)).toEqual([false, true, false]);
+
+        // M2 paid too -> nothing left to pay this month
+        const afterM2 = classifyInstallments([row(1, 'PAID'), row(2, 'PAID'), row(3)], anchor, '2027-02-10');
+        expect(afterM2.map((i) => i.canPay)).toEqual([false, false, false]);
+
+        // next month starts -> M3 opens
+        const march = classifyInstallments([row(1, 'PAID'), row(2, 'PAID'), row(3)], anchor, '2027-03-01');
+        expect(march.map((i) => i.uiStatus)).toEqual(['PAID', 'PAID', 'PENDING']);
+        expect(march[2].canPay).toBe(true);
+    });
+
+    test('no due date yet: only the first installment is open', () => {
+        const out = classifyInstallments([row(1), row(2)], undefined, '2027-02-10');
+        expect(out.map((i) => i.uiStatus)).toEqual(['PENDING', 'UPCOMING']);
+        expect(out.map((i) => i.canPay)).toEqual([true, false]);
     });
 
     test('paid installments are never overdue', () => {
